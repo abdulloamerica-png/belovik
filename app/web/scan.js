@@ -107,7 +107,7 @@ function refreshScan(delay) {
     const v = ++sc.ver, s = sc.cur; if (!s) return;
     const box = $('.scres'); box.classList.add('wait');
     const im = new Image();
-    im.onload = () => { if (v === sc.ver) { $('#resImg').src = im.src; sc.res = [im.naturalWidth, im.naturalHeight]; sizeResult(); box.classList.remove('wait'); } };
+    im.onload = () => { if (v === sc.ver) { $('#resImg').src = im.src; sc.res = [im.naturalWidth, im.naturalHeight]; sizeResult(); box.classList.remove('wait'); const q = $('#resImg'); q.classList.remove('reveal'); if (sc.seen !== s.id) { sc.seen = s.id; void q.offsetWidth; q.classList.add('reveal'); } } };
     im.onerror = () => { if (v === sc.ver) { box.classList.remove('wait'); toast('Не получилось обработать это фото. Проверьте углы.', true); } };
     im.src = `/api/scan_result?id=${s.id}&v=${v}`;
   }, delay);

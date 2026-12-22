@@ -45,11 +45,11 @@ function setStatus(msg, err) { const s = $('#status'); s.textContent = msg; s.cl
 async function applyInfo(info, focus) {
   const prev = st.info;
   st.info = info;
-  document.body.classList.toggle('has-doc', !!info.open);
+  document.body.classList.toggle('has-doc', !!info.open); slideDock();
   updateChrome();
-  if (!info.open) { $('#pages').innerHTML = ''; $('#thumbs').innerHTML = ''; st.pageEls = []; return; }
+  reviewSoon();
+  if (!info.open) { loadRecent(); $('#pages').innerHTML = ''; $('#thumbs').innerHTML = ''; st.pageEls = []; return; }
   const same = prev && prev.open && prev.doc_id === info.doc_id && prev.struct === info.struct;
-  if (!info.open) loadRecent();
   if (!same || (prev && prev.pv && info.pv && prev.pv.join() !== info.pv.join())) { st.hits = []; st.hitQ = ''; $('#findCount').textContent = ''; }
   if (info.signed && !(prev && prev.doc_id === info.doc_id)) {
     setTimeout(() => toast('Внимание: в файле есть электронная подпись. После любой правки она станет недействительной.', true), 400);
@@ -59,6 +59,7 @@ async function applyInfo(info, focus) {
     const top = viewer.scrollTop;
     dropAll();
     buildPages(); buildThumbs();
+    if (!keep) { st.toldScan = false; closeReview(); landSheet(); }
     if (st.fit) fitWidth();
     viewer.scrollTop = keep ? top : 0;
     if (typeof focus === 'number' && st.pageEls[focus]) {
@@ -84,7 +85,7 @@ function updateChrome() {
   $('#docState').textContent = !i.open ? 'Редактор PDF' : i.dirty ? 'Есть несохранённые правки' : saved;
   document.body.classList.toggle('dirty', !!i.dirty);
   $('#docName').title = i.open ? (i.src_path || i.name) + (i.save_path ? ' | Сохраняется в: ' + i.save_path : '') : '';
-  $('#bSave').disabled = $('#bSaveAs').disabled = $('#bRotate').disabled = $('#bInsert').disabled = $('#bExtract').disabled = $('#bExport').disabled = $('#bPrint').disabled = !i.open;
+  $('#bSave').disabled = $('#bSaveAs').disabled = $('#bRotate').disabled = $('#bInsert').disabled = $('#bExtract').disabled = $('#bExport').disabled = $('#bPrint').disabled = $('#bCheck').disabled = !i.open;
   $('#bUndo').disabled = !i.can_undo;
   $('#bRedo').disabled = !i.can_redo;
   updatePageInfo();
@@ -112,7 +113,7 @@ function layoutPages() {
     el.querySelectorAll('.span, .imgbox').forEach((x) => x.remove());
     el.dataset.skey = ''; el.dataset.ikey = '';
   });
-  styleEditor(); styleAdder(); posPlacer(); drawHits();
+  styleEditor(); styleAdder(); posPlacer(); drawHits(); drawMarks(); if (rev.cmp) setCompare(true, true);
   renderVisible();
 }
 
@@ -146,7 +147,7 @@ function renderVisible() {
       const r = el.getBoundingClientRect();
       if (r.bottom > vr.top - margin && r.top < vr.bottom + margin) renderPage(n);
     });
-    trackCurrent();
+    trackCurrent(); paintRulers();
   });
 }
 
@@ -185,6 +186,7 @@ function buildThumbs() {
     }
     t.append(img, tb, document.createTextNode(n + 1));
     t.addEventListener('click', () => st.pageEls[n].scrollIntoView({ block: 'start', behavior: 'smooth' }));
+    thumbDrag(t, n);
     box.append(t);
     refreshThumb(n);
   });
@@ -209,7 +211,7 @@ async function loadSpans(n) {
   el.dataset.skey = dkey;
   let s = st.spans[n];
   if (!s || s.key !== key) {
-    try { const j = await api(`spans?n=${n}`); s = st.spans[n] = { key, list: j.spans }; }
+    try { const j = await api(`spans?n=${n}`); s = st.spans[n] = { key, list: j.spans, scan: j.scan }; if (j.scan) wantScan(n); }
     catch (e) { el.dataset.skey = ''; return; }
   }
   if (el.dataset.skey !== dkey) return;
@@ -222,7 +224,7 @@ function drawSpans(n) {
   const k = K();
   for (const sp of st.spans[n].list) {
     const d = document.createElement('div');
-    d.className = 'span' + (sp.editable ? '' : ' ro');
+    d.className = 'span' + (sp.editable ? '' : ' ro') + (sp.scan ? ' scanline' : '');
     const [x0, y0, x1, y1] = sp.bbox;
     Object.assign(d.style, { left: (x0 * k - 1) + 'px', top: (y0 * k - 1) + 'px', width: ((x1 - x0) * k + 2) + 'px', height: ((y1 - y0) * k + 2) + 'px' });
     if (!sp.editable) d.title = 'Повёрнутый текст пока нельзя править';
@@ -250,6 +252,9 @@ async function startEdit(n, sp) {
     const ok = await commitEdit();
     if (!ok) return;
   }
+  if (sp.scan && !sp.styled) {                  // шрифт, размер и цвет подбираются по точкам скана
+    try { const q = await api(`scan_style?n=${n}&line=${sp.line}`); Object.assign(sp, q, { origin: [sp.bbox[0], q.base], styled: true }); } catch (e) { toast(e.message, true); return; }
+  }
   const p = {
     family: sp.family, size: sp.size, bold: sp.bold, italic: sp.italic, color: sp.color,
     align: looksNumeric(sp.text) ? 'right' : 'left', fit: $('#pFit').checked,
@@ -267,7 +272,7 @@ async function startEdit(n, sp) {
   });
   inp.addEventListener('input', styleEditor);
   inp.addEventListener('pointerdown', (e) => e.stopPropagation());
-  $('#pOrig').textContent = `В файле: ${sp.font || 'шрифт без имени'}, ${sp.size} pt`;
+  $('#pOrig').textContent = sp.scan ? 'Это скан. Шрифт подобран по виду букв, неизменённые слова останутся как были.' : `В файле: ${sp.font || 'шрифт без имени'}, ${sp.size} pt`;
   setTimeout(() => { inp.focus(); inp.select(); }, 0);
   markEditing();
   setStatus('Правка строки: Enter — применить, Esc — отмена');
@@ -300,11 +305,12 @@ async function commitEdit() {
   e.saving = true; e.inp.readOnly = true;
   try {
     await busy(async () => {
-      const j = await api('edit_text', {
-        page: e.n, origin: e.sp.origin, old: e.sp.text, text,
+      const j = await api(e.sp.scan ? 'edit_scan' : 'edit_text', {
+        page: e.n, origin: e.sp.origin, old: e.sp.text, line: e.sp.line, text,
         family: p.family, size: p.size, bold: p.bold, italic: p.italic, color: p.color, align: p.align, fit: p.fit,
       });
       await applyInfo(j.info);
+      flash(e.n, e.sp.bbox);
       toast(j.msg);
     });
   } catch (err) {
@@ -326,7 +332,7 @@ function cancelEdit() {
   setStatus('Готово');
 }
 
-function markEditing() { document.body.classList.toggle('is-editing', !!(st.editing || st.adding)); }
+function markEditing() { document.body.classList.toggle('scan-edit', !!(st.editing && st.editing.sp.scan)); document.body.classList.toggle('is-editing', !!(st.editing || st.adding)); }
 
 /* ------------------------------------------------ новый текст ---- */
 function startAdd(n, x, y) {
@@ -461,6 +467,7 @@ function posPlacer() {
 async function confirmPlacer() {
   const pl = st.placer; if (!pl) return;
   await safe(async () => {
+    await pressStamp(pl);
     const j = await api('add_image', { page: pl.n, rect: [pl.x, pl.y, pl.x + pl.w, pl.y + pl.h], sig: pl.s.id, opacity: $('#pOpacity').value / 100 });
     await applyInfo(j.info);
     removePlacer();
@@ -478,8 +485,8 @@ function onLayerDown(e, n) {
     if (st.editing) { commitEdit(); return; }
     clearSel();
     const sp = st.spans[n];
-    if (sp && !sp.list.length) {
-      toast('На этой странице нет текста: это картинка или скан, надпись нарисована точками. Заменить её можно так: «Стереть», включите «вписать новый текст» и обведите надпись.', false);
+    if (sp && !sp.list.length && !sp.scan && !ocrBusy) {
+      toast('На этой странице текст не нашёлся. Заменить надпись можно так: «Стереть», включите «вписать новый текст» и обведите надпись.', false);
     }
     return;
   }
@@ -528,6 +535,8 @@ async function setTool(t) {
   selectImg(null);
   document.body.classList.add('t-' + t);
   document.querySelectorAll('.tool').forEach((b) => b.classList.toggle('active', b.dataset.tool === t));
+  slideDock();
+  if (t !== 'edit' && rev.on) closeReview();
   $('#hintTitle').textContent = HINTS[t][0]; $('#hintText').textContent = HINTS[t][1];
   if ((t === 'edit' || t === 'img') && st.info && st.info.open) renderVisible();
   setStatus('Готово');
@@ -535,11 +544,14 @@ async function setTool(t) {
 
 /* ----------------------------------------------------------- масштаб ---- */
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
-function setZoom(z, keepFit) {
+function setZoom(z, keepFit, at) {
   if (!keepFit) st.fit = false;
   const old = st.zoom;
   st.zoom = clamp(Math.round(z * 100) / 100, 0.25, 6);
   if (st.zoom === old && st.pageEls.length && !keepFit) return;
+  const ax = at ? at[0] : 0, ay = at ? at[1] : 0;      // точка под курсором остаётся на месте
+  const pel = at && st.pageEls.find((el) => { const q = el.getBoundingClientRect(); return ay >= q.top - 13 && ay <= q.bottom + 13; }), pr = pel && pel.getBoundingClientRect();
+  const fx = pr && (ax - pr.left) / pr.width, fy = pr && (ay - pr.top) / pr.height;
   const rel = viewer.scrollHeight ? (viewer.scrollTop + viewer.clientHeight / 2) / viewer.scrollHeight : 0;
   const sel = $('#zoomSel');
   sel.value = st.fit ? 'fit' : String(st.zoom);
@@ -550,7 +562,8 @@ function setZoom(z, keepFit) {
   }
   if (st.info && st.info.open) {
     layoutPages();
-    viewer.scrollTop = rel * viewer.scrollHeight - viewer.clientHeight / 2;
+    if (pel) { const q = pel.getBoundingClientRect(); viewer.scrollTop += q.top + fy * q.height - ay; viewer.scrollLeft += q.left + fx * q.width - ax; }
+    else viewer.scrollTop = rel * viewer.scrollHeight - viewer.clientHeight / 2;
   }
   updatePageInfo();
 }
@@ -728,21 +741,6 @@ async function openPath(path) {
     toast('Открыто: ' + j.info.name + (j.info.protected ? '. Файл был с паролем: сохранённая копия будет без пароля.' : ''));
   });
 }
-async function loadRecent() {
-  let items = [];
-  try { items = await api('recent'); } catch (_) { /* пусто */ }
-  const box = $('#recent'); box.innerHTML = '';
-  if (!items.length) return;
-  const t = document.createElement('div'); t.className = 'rt'; t.textContent = 'Недавние файлы'; box.append(t);
-  for (const it of items) {
-    const b = document.createElement('button');
-    b.textContent = it.name;
-    const sm = document.createElement('small'); sm.textContent = it.folder; b.append(sm);
-    b.title = it.path;
-    b.onclick = () => openPath(it.path);
-    box.append(b);
-  }
-}
 
 /* -------------------------------------------------------- печать ---- */
 async function printDoc() {
@@ -900,7 +898,7 @@ function bind() {
     if (e.key === 'Enter') { e.preventDefault(); runFind(e.shiftKey ? -1 : 1); }
     else if (e.key === 'Escape') closeFind();
   });
-  $('#bHelp').onclick = () => $('#helpModal').classList.add('show');
+  $('#bHelp').onclick = () => { $('#toast').classList.remove('show'); $('#helpModal').classList.add('show'); };
   $('#helpModal').addEventListener('click', (e) => { if (e.target.id === 'helpModal' || e.target.hasAttribute('data-close')) $('#helpModal').classList.remove('show'); });
   $('#bAddPhoto').onclick = () => addSig('photo');
 
@@ -921,7 +919,7 @@ function bind() {
   viewer.addEventListener('wheel', (e) => {
     if (!e.ctrlKey) return;
     e.preventDefault();
-    setZoom(st.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
+    setZoom(st.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), false, [e.clientX, e.clientY]);
   }, { passive: false });
 
   window.addEventListener('keydown', (e) => {
@@ -940,7 +938,8 @@ function bind() {
     else if (c && (key === 'y' || key === 'н')) { e.preventDefault(); doUndo(true); }
     else if (st.placer && e.key === 'Enter') { e.preventDefault(); confirmPlacer(); }
     else if (st.imgSel && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); deleteImg(); }
-    else if (e.key === 'Escape') { removePlacer(); cancelEdit(); cancelAdd(); clearSel(); selectImg(null); $('#expMenu').classList.remove('show'); $('#helpModal').classList.remove('show'); if ($('#findbar').classList.contains('show')) closeFind(); }
+    else if (e.key === 'Escape') { if (rev.on && !st.editing && !st.sel) closeReview(); removePlacer(); cancelEdit(); cancelAdd(); clearSel(); selectImg(null); $('#expMenu').classList.remove('show'); $('#helpModal').classList.remove('show'); if ($('#findbar').classList.contains('show')) closeFind(); }
+    else if (!c && (key === 'c' || key === 'с')) $('#bCheck').click();
     else if (!c && (key === 'e' || key === 'у')) setTool('edit');
     else if (!c && (key === 't' || key === 'е')) setTool('add');
     else if (!c && (key === 'p' || key === 'з')) setTool('sign');
@@ -1009,6 +1008,7 @@ async function init() {
   setProps({});
   await setTool('edit');
   setZoom(1);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { slideDock(); drawRulers(); });
   await loadSigs();
   loadRecent();
   await ping();

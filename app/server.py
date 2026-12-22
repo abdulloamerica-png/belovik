@@ -27,6 +27,8 @@ APP_DIR = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(APP_DIR, "web")
 DATA_DIR = os.path.join(APP_DIR, "data")
 SIG_DIR = os.path.join(DATA_DIR, "signatures")
+if os.environ.get("PDFED_TEST") and os.environ.get("PDFED_SIGS"):
+    SIG_DIR = os.environ["PDFED_SIGS"]
 SIG_REMOVED_DIR = os.path.join(SIG_DIR, "_removed")
 os.makedirs(SIG_DIR, exist_ok=True)
 
@@ -140,6 +142,8 @@ class State:
         self.pending = None       # файл, который не открылся сам (например, нужен пароль)
         self.last_ping = 0.0
         self.bye_at = 0.0
+        self.ocr = {}                     # прочитанные сканы: номер объекта страницы -> строки
+        self.orig = None                  # файл как был при открытии (для «что изменено»)
         self.pages = {}                   # открытые окна: номер страницы и время последнего сигнала
 
 
@@ -156,6 +160,18 @@ WORD_EXT = {".doc", ".docx", ".rtf", ".odt", ".txt"}
 EXCEL_EXT = {".xls", ".xlsx", ".csv", ".ods"}
 TMP_DIR = os.path.join(DATA_DIR, "tmp")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def build_stamp():
+    """Метка сборки: по ней ярлык узнаёт окно, оставшееся от прежней версии программы (так же считает start.pyw)."""
+    t = 0
+    for root, dirs, files in os.walk(APP_DIR):
+        dirs[:] = [d for d in dirs if d not in ("data", "__pycache__")]
+        t = max([t] + [int(os.path.getmtime(os.path.join(root, f))) for f in files])
+    return t
+
+
+BUILD = build_stamp()
 
 
 def kill_automation_office():
@@ -259,6 +275,8 @@ def load_bytes(data, name, path=None, password=None):
         except Exception:  # noqa: BLE001
             S.signed = False
         S.pending = S.suggest = None
+        S.ocr = {}
+        S.orig = d.tobytes()
     if path:
         remember_recent(path)
     return info()
@@ -289,6 +307,30 @@ def remember_recent(path):
     items.insert(0, {"path": path, "name": os.path.basename(path), "time": time.time()})
     with open(RECENT_FILE, "w", encoding="utf-8") as f:
         json.dump(items[:12], f, ensure_ascii=False)
+
+
+RECENT_PNG = {}
+
+
+def recent_thumb(path):
+    """Первая страница недавнего файла маленькой картинкой. Только для файлов из списка недавних."""
+    if path not in [i["path"] for i in recent_files()]:
+        return None
+    key = (path, os.path.getmtime(path))
+    if key not in RECENT_PNG:
+        png = b""
+        ext = os.path.splitext(path)[1].lower()
+        if ext in (".pdf", ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff") and os.path.getsize(path) < 80 * 1048576:
+            try:
+                with LOCK, fitz.open(path) as d:
+                    if not d.needs_pass and d.page_count:
+                        r = d[0].rect
+                        k = 300 / max(r.width, r.height)
+                        png = d[0].get_pixmap(matrix=fitz.Matrix(k, k), alpha=False).tobytes("png")
+            except Exception:  # noqa: BLE001
+                png = b""
+        RECENT_PNG[key] = png
+    return RECENT_PNG[key] or None
 
 
 def recent_files():
@@ -1306,6 +1348,7 @@ def page_op(req):
         if op == "rotate":
             backup = d.tobytes()
             p = d[n]
+            S.ocr.pop(p.xref, None)                              # рамки прочитанного текста были для прежнего поворота
             p.set_rotation((p.rotation + int(req.get("angle", 90))) % 360)
             return structural(backup, f"Страница {n + 1} повёрнута.", n)
         if op == "delete":
@@ -1324,6 +1367,15 @@ def page_op(req):
             else:
                 d.move_page(n, to + 1 if to + 1 < d.page_count else -1)
             return structural(backup, f"Страница перемещена на место {to + 1}.", to)
+        if op == "move":                                         # перетащили миниатюру: to = новое место
+            to = max(0, min(int(req.get("to", n)), d.page_count - 1))
+            if to == n:
+                return {"info": info(), "msg": "Страница на том же месте.", "focus": n}
+            backup = d.tobytes()
+            order = list(range(d.page_count))
+            order.insert(to, order.pop(n))
+            d.select(order)
+            return structural(backup, f"Страница перенесена на место {to + 1}.", to)
         if op == "blank":
             backup = d.tobytes()
             r = d[n].rect
@@ -1385,12 +1437,216 @@ def search_doc(q, limit=600):
                         if not any(abs(r.x0 - o.x0) < 0.5 and abs(r.y0 - o.y0) < 0.5 for o in found):
                             found.append(r)
             found.sort(key=lambda r: (round(r.y0), r.x0))
-            for r in found:
-                rr = r * R
+            low = q.lower()
+            scan = [fitz.Rect(ln["bbox"]) for ln in scan_spans(page) if low in ln["text"].lower()]
+            for rr in [r * R for r in found] + scan:
                 hits.append({"page": n, "bbox": [round(v, 2) for v in rr]})
                 if len(hits) >= limit:
                     return hits
     return hits
+
+
+# ----------------------------------------------------- текст на сканах ----
+def scan_page(page):
+    """Страница-картинка без настоящего текста: её можно прочитать."""
+    if len(page_chars(page)) >= 12:
+        return False
+    R = page.rotation_matrix
+    area = sum(abs((fitz.Rect(i["bbox"]) * R & page.rect).get_area()) for i in page.get_image_info())
+    return area > .35 * page.rect.get_area()
+
+
+def _gray(page, k, clip=None):
+    import numpy as np
+    px = page.get_pixmap(matrix=fitz.Matrix(k, k), alpha=False, colorspace=fitz.csGRAY, clip=clip)
+    return np.frombuffer(px.samples, np.uint8).reshape(px.height, px.width)
+
+
+OCR_RUN = threading.Lock()
+
+
+def read_scan(n):
+    """Читает страницу-скан отдельным процессом. Окно в это время работает."""
+    import ocr as OCR
+    if not OCR.available():
+        raise UserError("В этой сборке нет словарей для чтения сканов (папка tessdata).")
+    with OCR_RUN:
+        with LOCK:
+            page = need_doc()[n]
+            xref, doc_id = page.xref, S.doc_id
+            if xref in S.ocr or not scan_page(page):
+                return {"lines": len(scan_spans(page))}
+            k = min(OCR.DPI / 72, 3508 / max(page.rect.width, page.rect.height))
+            png = page.get_pixmap(matrix=fitz.Matrix(k, k), alpha=False, colorspace=fitz.csGRAY).tobytes("png")
+            thumb = _gray(page, 1)
+        r = subprocess.run([sys.executable, os.path.join(APP_DIR, "ocr.py")], input=png, capture_output=True,
+                           timeout=180, creationflags=NO_WINDOW, env={**os.environ, "OMP_THREAD_LIMIT": "4"})
+        if b"@@" not in r.stdout:
+            raise UserError("Не получилось прочитать текст на скане.")
+        lines = json.loads(r.stdout.rsplit(b"@@", 1)[1].decode("utf-8"))
+        for ln in lines:
+            ln["box"] = [round(v / k, 2) for v in ln["box"]]
+            ln["stop"] = round(ln["stop"] / k, 2) if ln.get("stop") else None
+            ln["words"] = [[w, round(a / k, 2), round(b / k, 2)] for w, a, b in ln["words"]]
+            ln["cut"] = thumb[_cut(ln["box"])].copy()
+        with LOCK:
+            if S.doc_id != doc_id:
+                return {"lines": 0}
+            S.ocr[xref] = {"lines": lines}
+            return {"lines": len(scan_spans(S.doc[n]))}
+
+
+def _cut(b):
+    return slice(max(0, int(b[1])), int(b[3]) + 1), slice(max(0, int(b[0])), int(b[2]) + 1)
+
+
+def scan_spans(page, native=()):
+    """Прочитанные строки, которые на странице до сих пор на месте (не стёрты и не закрыты правкой)."""
+    import numpy as np
+    o = S.ocr.get(page.xref)
+    if not o:
+        return []
+    now = _gray(page, 1)
+    out = []
+    for i, ln in enumerate(o["lines"]):
+        x0, y0, x1, y1 = ln["box"]
+        cut = now[_cut(ln["box"])]
+        if cut.shape != ln["cut"].shape or np.abs(cut.astype(np.int16) - ln["cut"]).max(initial=0) > 60:
+            continue
+        r = fitz.Rect(ln["box"])
+        if not ln.get("edited") and any((r & fitz.Rect(q["bbox"])).get_area() > .3 * r.get_area() for q in native if q["text"].strip()):
+            continue
+        size = round(max(4, (y1 - y0) * 1.12), 1)
+        out.append({"id": 100000 + i, "text": ln["text"], "bbox": ln["box"], "origin": [x0, round(y1 - .2 * (y1 - y0), 2)],
+                    "L": 0, "W": 0, "just": False, "size": size, "font": "", "family": "times", "bold": False, "italic": False,
+                    "color": "#000000", "asc": .9, "editable": True, "scan": True, "line": i, "edited": bool(ln.get("edited"))})
+    return out
+
+
+def scan_line(n, i):
+    page = need_doc()[n]
+    o = S.ocr.get(page.xref)
+    if not o or not 0 <= i < len(o["lines"]):
+        raise UserError("Строка не найдена. Щёлкните по ней ещё раз.")
+    return page, o["lines"][i]
+
+
+def core_ink(page, r, bg):
+    """Цвет самой середины букв: по краям скан размыт, и среднее получалось бледным."""
+    import numpy as np
+    px = page.get_pixmap(clip=fitz.Rect(r) & page.rect, dpi=200, alpha=False)
+    a = np.frombuffer(px.samples, np.uint8).reshape(-1, px.n)[:, :3].astype(np.float32)
+    d = np.abs(a - np.array(bg, np.float32) * 255).sum(axis=1)
+    if d.max(initial=0) < 90:
+        return "#000000"
+    c = np.median(a[d >= np.percentile(d[d > .5 * d.max()], 60)], axis=0)
+    return "#%02x%02x%02x" % tuple(int(v) for v in c)
+
+
+def scan_style(n, i):
+    """Гарнитура, размер и цвет строки на скане: чтобы новая надпись была похожа на соседние."""
+    import scantext as ST
+    with LOCK:
+        page, ln = scan_line(n, i)
+        r = fitz.Rect(ln["box"])
+        if "style" not in ln:
+            g = _gray(page, 300 / 72, clip=r + (-.5, -.5, .5, .5))
+            fam, bold, ital = ST.match_font(g, ln["text"], font_path)
+            fam, path, _ = pick_font(fam, bold, ital, ln["text"])
+            left, iw, up, down = measure_ink(path, ln["text"])
+            k = r.height / max(up + down, 1e-3)
+            bg = background_color(page, r)
+            ln["style"] = {"family": fam, "bold": bold, "italic": ital, "size": round(100 * k, 2), "base": round(r.y1 - down * k, 2),
+                           "hscale": round(max(.7, min(1.35, r.width / max(iw * k, 1e-3))), 3), "color": core_ink(page, r, bg), "bg": bg}
+        return {x: v for x, v in ln["style"].items() if x != "bg"}
+
+
+def edit_scan(req):
+    """Правит строку скана: неизменные слова остаются точками скана, меняется только то, что поменялось."""
+    import scantext as ST
+    with LOCK:
+        n, i = int(req["page"]), int(req["line"])
+        page, ln = scan_line(n, i)
+        scan_style(n, i)
+        stl = dict(ln["style"])
+        base_size = stl["size"]
+        for k in ("family", "bold", "italic", "color"):
+            if req.get(k) is not None:
+                stl[k] = req[k]
+        if stl["family"] not in FAMILIES:
+            stl["family"] = "times"
+        stl["size"] = float(req.get("size") or stl["size"])
+        new = " ".join((req.get("text") or "").replace("\xa0", " ").split())
+        same_style = all(stl[k] == ln["style"][k] for k in ("family", "bold", "italic", "color")) and abs(stl["size"] - base_size) < .06
+        words, x0, y0, x1, y1 = ln["words"], *ln["box"]
+        a, b, mid = ST.split_change(ln["text"], new) if same_style and len(ln["text"].split()) == len(words) else (0, 0, new)
+        alive = {q["line"] for q in scan_spans(page)} - {i}
+        lines = [q["box"] for j, q in enumerate(S.ocr[page.xref]["lines"]) if j in alive]
+        spans = [q for q in page_spans(page) if not (y0 - 1 < (q["bbox"][1] + q["bbox"][3]) / 2 < y1 + 1 and x0 - 1 < q["bbox"][0] < x1)]
+        near = ([ln["stop"]] if ln.get("stop") else []) + [q[0] for q in lines + [q["bbox"] for q in spans] if q[0] > x1 - 1 and q[1] < y1 and q[3] > y0]
+        stop = max(x1, min(near + [v for v in vertical_lines(page, (y0 + y1) / 2) if v > x1] + [page.rect.width - 14]) - 2.5)
+        fam, path, font = pick_font(stl["family"], stl["bold"], stl["italic"], mid or "x")
+        size, hs = stl["size"], stl["hscale"] if same_style else 1.0
+
+        def width(t):
+            return font.text_length(t, fontsize=size) * hs
+
+        gaps = [q[1] - p[2] for p, q in zip(words, words[1:])]
+        space = sorted(gaps)[len(gaps) // 2] if gaps else width(" ")
+        space = min(max(space, .15 * size), .6 * size)
+        nw, k0 = len(words), len(words) - b
+        fx0 = x0 if not a else (words[a][1] if a < k0 else words[a - 1][2] + space)
+        ex1 = x1 if not b else (words[k0 - 1][2] if a < k0 else words[k0][1])
+        align = req.get("align") or ("right" if re.fullmatch(r"[\d\s.,%-]+", ln["text"]) else "left")
+        w = width(mid) if mid else 0
+        note = ""
+        left_stop = max([14] + [q[2] for q in lines + [q["bbox"] for q in spans] if q[2] < x0 + 1 and q[1] < y1 and q[3] > y0]) + 2.5
+        room = (stop - fx0) if not b else stop - fx0 - space - (x1 - words[k0][1])
+        if not a and not b and align != "left":
+            room = (x1 - left_stop) if align == "right" else 2 * min(stop - (x0 + x1) / 2, (x0 + x1) / 2 - left_stop)
+        if mid and w > room and bool(req.get("fit", True)):
+            hs *= max(.6, room / w)
+            w, note = width(mid), " Места мало, буквы немного сжаты."
+        x = fx0
+        if not a and not b and align != "left":
+            x = x1 - w if align == "right" else (x0 + x1 - w) / 2
+        backup, tail, dx = S.doc.tobytes(), None, 0.0
+        if b:                                                   # слова справа переезжают своими же точками
+            tail = fitz.Rect(words[k0][1] - .25 * space, y0 - .5, x1 + .8, y1 + .5) & page.rect
+            dx = (fx0 + (w + space if mid else 0)) - words[k0][1]
+            if abs(dx) > .4:
+                tail_png = page.get_pixmap(matrix=fitz.Matrix(400 / 72, 400 / 72), clip=tail, alpha=False).tobytes("png")
+                ex1 = x1
+            else:
+                tail, dx = None, 0.0
+        try:
+            if a < k0 or tail:
+                r = fitz.Rect(fx0 - .6, y0 - .5, ex1 + .8, y1 + .5) & page.rect
+                page.add_redact_annot(r * page.derotation_matrix, fill=stl["bg"], cross_out=False)
+                page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_PIXELS, graphics=fitz.PDF_REDACT_LINE_ART_NONE,
+                                      text=fitz.PDF_REDACT_TEXT_REMOVE)
+            if tail:
+                page = S.doc[n]
+                page.insert_image((tail + (dx, 0, dx, 0)) * page.derotation_matrix, stream=tail_png, rotate=IMAGE_ROTATE(page.rotation))
+            if mid:
+                write_line(S.doc[n], x, stl["base"], mid, fam, stl["bold"], stl["italic"], size, stl["color"], hscale=hs)
+        except Exception:
+            reopen(backup)
+            raise
+        push_undo(backup)
+        S.pv[n] += 1
+        if new:                                                 # поправленную строку можно править снова
+            put, cx = [], x
+            for t in mid.split():
+                put.append([t, round(cx, 2), round(cx + width(t), 2)])
+                cx += width(t + " ")
+            ws = words[:a] + put + [[t, round(p + dx, 2), round(q + dx, 2)] for t, p, q in (words[k0:] if b else [])]
+            up = max(0, stl["base"] - y0)
+            box = [min(q[1] for q in ws), min(y0, stl["base"] - max(up, .74 * size)), max(q[2] for q in ws), max(y1, stl["base"] + .22 * size)]
+            page = S.doc[n]
+            S.ocr[page.xref]["lines"].append({"text": new, "words": ws, "box": [round(v, 2) for v in box], "stop": ln.get("stop"), "edited": True,
+                                              "style": {**stl, "hscale": hs}, "cut": _gray(page, 1)[_cut(box)].copy()})
+        return {"info": info(), "msg": ("Готово. Строка на скане исправлена." if new else "Готово. Строка стёрта.") + note}
 
 
 # -------------------------------------------------- картинки и стирание ----
@@ -1652,7 +1908,8 @@ def export_doc(req):
         msg = (f"Сжатый PDF сохранён: {path}. Было {before / 1048576:.1f} МБ, стало {after / 1048576:.1f} МБ"
                + (" (сильнее сжать нельзя без потери качества)" if after > before * 0.9 else "") + ".")
     elif kind == "txt":
-        parts = [(f"--- Страница {i + 1} ---\n" if len(pages) > 1 else "") + src[i].get_text() for i in pages]
+        parts = [(f"--- Страница {i + 1} ---\n" if len(pages) > 1 else "") + (src[i].get_text() if not S.ocr.get(S.doc[i].xref)
+                 else "\n".join(q["text"] for q in sorted(scan_spans(S.doc[i]), key=lambda q: (round(q["bbox"][3] / 6), q["bbox"][0])))) for i in pages]
         with open(path, "w", encoding="utf-8-sig") as f:
             f.write("\n".join(parts))
         msg = f"Текст сохранён: {path}"
@@ -1760,6 +2017,36 @@ def scan_finish(req):
         for i in ids:
             S.scans.pop(i, None)
     return res
+
+
+# --------------------------------------------- проверка перед отправкой ----
+def orig_doc():
+    return fitz.open("pdf", S.orig)
+
+
+def review():
+    """Что изменено против исходного файла и сходятся ли суммы."""
+    import check as CH
+    with LOCK:
+        d = need_doc()
+        o = orig_doc()
+        first = {x: [ln for ln in v["lines"] if not ln.get("edited")] for x, v in S.ocr.items()}
+
+        def old(p, n):
+            return page_spans(p) + [{"text": ln["text"], "bbox": ln["box"]} for ln in first.get(p.xref, [])]
+
+        def new(p, n):
+            scan = scan_spans(p)
+            mine = [fitz.Rect(q["bbox"]) + (-1, -1, 1, 1) for q in scan if q["edited"]]
+            return [q for q in page_spans(p) if not any(fitz.Rect(q["bbox"]).tl in r for r in mine)] + scan
+
+        ch = CH.changes(o, d, old, new)
+        ok, bad = [], []
+        for n in range(min(d.page_count, 60)):
+            r = CH.sums(new(d[n], n))
+            ok += [{**x, "page": n} for x in r["ok"]]
+            bad += [{**x, "page": n} for x in r["bad"]]
+        return {"changes": ch, "ok": ok, "bad": bad, "scans": [n for n in range(d.page_count) if d[n].xref not in S.ocr and scan_page(d[n])][:60]}
 
 
 # ----------------------------------------------------------- сохранение ----
@@ -1910,11 +2197,16 @@ class Handler(BaseHTTPRequestHandler):
             if route == "state":
                 return self.send(200, info())
             if route == "hello":
-                return self.send(200, {"app": "pdf-editor", "v": 2, "since_ping": time.time() - S.last_ping, "open": S.doc is not None,
+                return self.send(200, {"app": "pdf-editor", "v": 2, "build": BUILD, "since_ping": time.time() - S.last_ping, "open": S.doc is not None,
                                        "dirty": S.dirty, "name": S.name if S.doc is not None else "", "src": S.src_path})
             if route == "page":
                 with LOCK:
                     page = need_doc()[int(q["n"])]
+                    if q.get("was"):                                  # страница, какой она была при открытии
+                        o = orig_doc()
+                        page = next((p for p in o if p.xref == page.xref), None)
+                        if page is None:
+                            raise UserError("Этой страницы в исходном файле не было.")
                     s = min(max(float(q.get("s", 1.5)), 0.1), 6)
                     pix = page.get_pixmap(matrix=fitz.Matrix(s, s), alpha=False)
                     png = pix.tobytes("png")
@@ -1922,7 +2214,18 @@ class Handler(BaseHTTPRequestHandler):
             if route == "spans":
                 with LOCK:
                     page = need_doc()[int(q["n"])]
-                    return self.send(200, {"spans": [public_span(s) for s in page_spans(page)]})
+                    spans = page_spans(page)
+                    scan = scan_spans(page, spans)
+                    mine = [fitz.Rect(q["bbox"]) + (-1, -1, 1, 1) for q in scan if q["edited"]]
+                    spans = [q for q in spans if not any(fitz.Rect(q["bbox"]).tl in r and q["bbox"][2] < r.x1 + 2 for r in mine)]
+                    return self.send(200, {"spans": [public_span(s) for s in spans] + scan,
+                                           "scan": page.xref not in S.ocr and sum(len(q["text"]) for q in spans) < 12 and scan_page(page)})
+            if route == "ocr":
+                return self.send(200, read_scan(int(q["n"])))
+            if route == "review":
+                return self.send(200, review())
+            if route == "scan_style":
+                return self.send(200, scan_style(int(q["n"]), int(q["line"])))
             if route == "images":
                 with LOCK:
                     page = need_doc()[int(q["n"])]
@@ -1936,6 +2239,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, SC.jpeg(SC.process(s["prev"], s["quad"], s["mode"], s["rot"], 1500), 88), "image/jpeg")
             if route == "search":
                 return self.send(200, {"hits": search_doc(q.get("q", ""))})
+            if route == "recent_thumb":
+                png = recent_thumb(q.get("path", ""))
+                return self.send(200, png, "image/png", cache=True) if png else self.send(404, {"error": "нет картинки"})
             if route == "recovery":
                 return self.send(200, list_recovery())
             if route == "recent":
@@ -2038,6 +2344,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, scan_finish(req))
             if route == "move_text":
                 return self.send(200, move_text(req))
+            if route == "edit_scan":
+                return self.send(200, edit_scan(req))
             if route == "edit_text":
                 return self.send(200, edit_text(req))
             if route == "add_text":

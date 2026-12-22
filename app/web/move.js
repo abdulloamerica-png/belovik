@@ -18,6 +18,7 @@ function selText() { return st.sel.items.length > 1 ? `Выбрано строк
 /* нажали на строку: щелчок правит, движение двигает, Ctrl или Shift добавляет к выбору */
 function spanDown(e, n, sp) {
   if (e.button !== 0) return;
+  if (sp.scan) { clearSel(); startEdit(n, sp); return; }      // строка скана: только правка
   if (e.ctrlKey || e.shiftKey) {
     if (!st.sel || st.sel.n !== n) st.sel = { n, items: [] };
     const i = st.sel.items.indexOf(sp);

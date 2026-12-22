@@ -46,7 +46,7 @@ Write-Host 'Устанавливаю Беловик, это займёт до м
 $busy = Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($to) }
 if ($busy) { Write-Host 'Программа сейчас открыта. Сохраните документы, закройте её окна и запустите установку ещё раз.' -ForegroundColor Yellow; Read-Host 'Нажмите Enter'; exit 1 }
 robocopy $from $to /E /XD (Join-Path $from 'app\data') /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
-if ($LASTEXITCODE -ge 8) { Write-Host 'Не получилось скопировать файлы. Проверьте свободное место (нужно 400 МБ).' -ForegroundColor Red; Read-Host 'Нажмите Enter'; exit 1 }
+if ($LASTEXITCODE -ge 8) { Write-Host 'Не получилось скопировать файлы. Проверьте свободное место (нужно 450 МБ).' -ForegroundColor Red; Read-Host 'Нажмите Enter'; exit 1 }
 # раньше программа называлась «PDF Редактор»: забираем подписи и печати из её папки, саму папку не трогаем
 $old = Join-Path (Split-Path -Parent $to) 'PDF-Redaktor\app\data'
 if ((Test-Path $old) -and -not (Test-Path (Join-Path $to 'app\data'))) { robocopy $old (Join-Path $to 'app\data') /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null }
@@ -151,6 +151,7 @@ def main():
             shutil.copy2(os.path.join(HERE, "app", name), app_dst)
     shutil.copy2(os.path.join(HERE, "app", "office.ps1"), app_dst)
     copytree(os.path.join(HERE, "app", "web"), os.path.join(app_dst, "web"))
+    copytree(os.path.join(HERE, "app", "tessdata"), os.path.join(app_dst, "tessdata"))      # языки для чтения сканов
     shutil.copy2(os.path.join(HERE, "start.pyw"), OUT)
     with open(os.path.join(app_dst, "make_shortcut.ps1"), "w", encoding="utf-8-sig") as f:
         f.write(SHORTCUT_PS1)

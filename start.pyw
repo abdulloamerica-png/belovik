@@ -41,6 +41,15 @@ def hello(port):
         return None
 
 
+def build_stamp():
+    """Метка сборки (так же считает server.py): окно от прежней версии программы не подхватываем."""
+    t = 0
+    for root, dirs, files in os.walk(APP):
+        dirs[:] = [d for d in dirs if d not in ("data", "__pycache__")]
+        t = max([t] + [int(os.path.getmtime(os.path.join(root, f))) for f in files])
+    return t
+
+
 def find_edge():
     for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
         if base:
@@ -113,7 +122,7 @@ def main():
                 return show(port, st)  # этот файл уже открыт: показываем его окно
     else:
         for port, st in live:
-            if not st.get("open"):
+            if not st.get("open") and st.get("build") == build_stamp():
                 return show(port, st)  # пустое окно уже есть
     if not free:
         return None
