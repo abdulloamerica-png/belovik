@@ -140,6 +140,7 @@ class State:
         self.pending = None       # файл, который не открылся сам (например, нужен пароль)
         self.last_ping = 0.0
         self.bye_at = 0.0
+        self.pages = {}                   # открытые окна: номер страницы и время последнего сигнала
 
 
 S = State()
@@ -1988,11 +1989,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"info": load_bytes(data, name, None, pw)})
             req = self.body_json()
             if route == "ping":
-                S.last_ping = time.time()
+                S.last_ping = S.pages[req.get("page")] = time.time()
                 S.bye_at = 0
                 return self.send(200, {"doc_id": S.doc_id})
             if route == "bye":
-                S.bye_at = time.time()
+                # «закрываюсь» от старой страницы (F5, второе окно) не должно выключать программу под живым окном
+                S.pages.pop(req.get("page"), None)
+                now = time.time()
+                if not any(now - t < 150 for t in list(S.pages.values())):
+                    S.bye_at = now
                 return self.send(200, {})
             if route == "recover":
                 guard_dirty(req.get("force"))

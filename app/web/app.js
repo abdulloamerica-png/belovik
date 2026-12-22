@@ -958,13 +958,14 @@ function bind() {
   });
 
   window.addEventListener('beforeunload', (e) => { if (st.info && st.info.dirty) { e.preventDefault(); e.returnValue = ''; } });
-  window.addEventListener('pagehide', () => { try { navigator.sendBeacon('/api/bye', '{}'); } catch (_) { /* пусто */ } });
+  window.addEventListener('pagehide', () => { try { navigator.sendBeacon('/api/bye', JSON.stringify({ page: PAGE_ID })); } catch (_) { /* пусто */ } });
 }
 
+const PAGE_ID = Math.random().toString(36).slice(2);   // по нему сервер отличает закрытое окно от живого
 let deadN = 0;
 async function ping() {
   try {
-    const j = await api('ping', {});
+    const j = await api('ping', { page: PAGE_ID });
     deadN = 0; $('#deadBar').classList.remove('show');
     if (st.info && j.doc_id !== st.info.doc_id) await applyInfo(await api('state'));
   } catch (_) {
