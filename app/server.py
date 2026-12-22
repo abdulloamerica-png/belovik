@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+import itertools
 import threading
 import time
 import uuid
@@ -381,37 +382,64 @@ def _rec_files(rid):
     return os.path.join(RECOVERY_DIR, rid + ".pdf"), os.path.join(RECOVERY_DIR, rid + ".json")
 
 
+REC_LOCK = threading.Lock()
+_rec_num, _rec_last = itertools.count(1), {}        # сквозной номер снимка и номер последнего записанного для каждой копии
+
+
+def _swap(tmp, path):
+    """Ставит готовый файл на место. Антивирус или бэкап могут на миг занять его: тогда пробуем ещё."""
+    for i in range(20):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if i == 19:
+                raise
+            time.sleep(0.1)
+
+
 def flush_recovery():
-    """Пишет несохранённую работу в аварийную копию (сразу целиком, без полузаписанных файлов)."""
-    if S.doc is None or not S.dirty or S.rec_ver == S.rec_done:
-        return
+    """Пишет несохранённую работу в аварийную копию (сразу целиком, без полузаписанных файлов).
+
+    Снимок делается под LOCK, запись идёт под REC_LOCK, и LOCK внутри него не берётся: так зависнуть нельзя.
+    Записи с двух сторон (таймер и открытие нового файла) идут по очереди, старый снимок новый не затирает.
+    """
     try:
         with LOCK:
+            if S.doc is None or not S.dirty or S.rec_ver == S.rec_done:
+                return
             ver, data = S.rec_ver, S.doc.tobytes(garbage=1, deflate=True)
             meta = {"name": S.name, "src_path": S.src_path, "time": time.time(), "pid": os.getpid(), "pages": S.doc.page_count,
                     "protected": S.protected}
             if not S.rec_id:
                 S.rec_id = uuid.uuid4().hex[:12]
             rid = S.rec_id
-        os.makedirs(RECOVERY_DIR, exist_ok=True)
-        pdf, js = _rec_files(rid)
-        with open(pdf + ".tmp", "wb") as f:
-            f.write(data)
-        os.replace(pdf + ".tmp", pdf)
-        with open(js + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(meta, f, ensure_ascii=False)
-        os.replace(js + ".tmp", js)
-        S.rec_done = ver
+            seq = next(_rec_num)
+        with REC_LOCK:
+            if _rec_last.get(rid, 0) > seq:        # уже записан снимок новее или работу успели сохранить
+                return
+            os.makedirs(RECOVERY_DIR, exist_ok=True)
+            pdf, js = _rec_files(rid)
+            with open(pdf + ".tmp", "wb") as f:
+                f.write(data)
+            _swap(pdf + ".tmp", pdf)
+            with open(js + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(meta, f, ensure_ascii=False)
+            _swap(js + ".tmp", js)
+            _rec_last[rid] = seq
+            if S.rec_id == rid:
+                S.rec_done = ver
     except Exception:  # noqa: BLE001
         log_error("recovery")
 
 
 def drop_recovery(rid):
-    for p in _rec_files(rid):
-        try:
-            os.remove(p)
-        except OSError:
-            pass
+    with REC_LOCK:
+        _rec_last[rid] = next(_rec_num)            # снимок, сделанный до этой минуты, уже не запишется
+        for p in _rec_files(rid):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
 
 
 def _pid_alive(pid):
