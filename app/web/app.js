@@ -1,5 +1,5 @@
 'use strict';
-/* PDF Редактор: логика окна. Вся работа с PDF идёт на локальном сервере (server.py). */
+/* Беловик, редактор PDF: логика окна. Вся работа с PDF идёт на локальном сервере (server.py). */
 
 const $ = (s) => document.querySelector(s);
 const PT = 96 / 72;                       // 100 % = реальный размер листа на экране
@@ -78,10 +78,10 @@ async function applyInfo(info, focus) {
 function updateChrome() {
   const i = st.info || {};
   const name = i.open ? i.name : '';
-  document.title = (i.dirty ? '● ' : '') + (name ? name + ' — ' : '') + 'PDF Редактор';
-  $('#docName').textContent = name || 'PDF Редактор';
+  document.title = (i.dirty ? '● ' : '') + (name ? name + ' — ' : '') + 'Беловик';
+  $('#docName').textContent = name || 'Беловик';
   const saved = i.save_path ? 'Сохранено в «' + i.save_path.split(/[\\/]/).pop() + '»' : 'Оригинал не изменён';
-  $('#docState').textContent = !i.open ? 'Документ не открыт' : i.dirty ? 'Есть несохранённые правки' : saved;
+  $('#docState').textContent = !i.open ? 'Редактор PDF' : i.dirty ? 'Есть несохранённые правки' : saved;
   document.body.classList.toggle('dirty', !!i.dirty);
   $('#docName').title = i.open ? (i.src_path || i.name) + (i.save_path ? ' | Сохраняется в: ' + i.save_path : '') : '';
   $('#bSave').disabled = $('#bSaveAs').disabled = $('#bRotate').disabled = $('#bInsert').disabled = $('#bExtract').disabled = $('#bExport').disabled = $('#bPrint').disabled = !i.open;

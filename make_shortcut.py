@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Создаёт значок программы и ярлык «PDF Редактор» на рабочем столе."""
+"""Создаёт значок программы и ярлык «Беловик» на рабочем столе."""
 import os
 import subprocess
 import sys
@@ -34,9 +34,9 @@ def make_shortcut():
     target = os.path.join(HERE, "start.pyw")
     ps = (
         "$d=[Environment]::GetFolderPath('Desktop');"
-        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'PDF Редактор.lnk'));"
+        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'Беловик.lnk'));"
         f"$s.TargetPath='{pyw}';$s.Arguments='\"{target}\"';$s.WorkingDirectory='{HERE}';"
-        f"$s.IconLocation='{ICO}';$s.Description='PDF Редактор: правка текста, подписи, печати';$s.Save()"
+        f"$s.IconLocation='{ICO}';$s.Description='Беловик, редактор PDF: правка текста, подписи, печати';$s.Save()"
     )
     subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True)
 
@@ -44,4 +44,4 @@ def make_shortcut():
 if __name__ == "__main__":
     make_icon()
     make_shortcut()
-    print("Ярлык «PDF Редактор» создан на рабочем столе.")
+    print("Ярлык «Беловик» создан на рабочем столе.")
