@@ -1,0 +1,9 @@
+# личное и временное: в интернет не уходит
+CLAUDE.md
+TZ.md
+tests/
+dist/
+app/data/
+__pycache__/
+*.log
+.claude/

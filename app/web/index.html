@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF Редактор</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-open" viewBox="0 0 24 24"><path d="M3 7.5V18a2 2 0 0 0 2 2h13.2a2 2 0 0 0 1.9-1.4L22 12H7.4a2 2 0 0 0-1.9 1.4L3.2 20"/><path d="M3 9V6a2 2 0 0 1 2-2h4l2.4 3H18a2 2 0 0 1 2 2v3"/></symbol><symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M3 12h18"/></symbol><symbol id="i-print" viewBox="0 0 24 24"><path d="M7 9V3.5h10V9"/><path d="M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v6.5H7z"/></symbol><symbol id="i-export" viewBox="0 0 24 24"><path d="M12 14V3.5M8 7.5l4-4 4 4"/><path d="M4 13.5V18a2.5 2.5 0 0 0 2.5 2.5h11A2.5 2.5 0 0 0 20 18v-4.5"/></symbol><symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol><symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol><symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></symbol><symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 6.5V4.5h13v2M10.5 4.5v15M7.5 19.5h4"/><path d="M14.5 20l.7-3 5-5 2.3 2.3-5 5z"/></symbol><symbol id="i-add" viewBox="0 0 24 24"><path d="M3 6.5V4.5h12v2M9 4.5v15M6.5 19.5h5"/><path d="M18 12.5v7M14.5 16h7"/></symbol><symbol id="i-sign" viewBox="0 0 24 24"><path d="M3 16.5c3.5-1 5.500-10 7.500-10S9 17 11.500 17s3-5 4.500-5 .2 3.500 2 3.500 1.800-1 3-1"/><path d="M3 21h18"/></symbol><symbol id="i-img" viewBox="0 0 24 24"><rect x="3" y="4.500" width="18" height="15" rx="2.500"/><circle cx="8.800" cy="10" r="1.600"/><path d="M4 17.500l5-4.500 3 2.500 4-4 5 4.800"/></symbol><symbol id="i-erase" viewBox="0 0 24 24"><path d="M8.500 20H21"/><path d="M14.200 4.700l5.100 5.100a1.800 1.800 0 0 1 0 2.600L11.700 20H7.500l-3.800-3.800a1.800 1.800 0 0 1 0-2.600l7.900-8.900a1.800 1.800 0 0 1 2.600 0z"/><path d="M8.200 8.700l7.400 7.400"/></symbol><symbol id="i-rotate" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-1.500 5.500"/><path d="M20.500 5v6h-6"/></symbol><symbol id="i-insert" viewBox="0 0 24 24"><path d="M13 3.500H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9.500z"/><path d="M12 10.500v6M9 13.500h6"/></symbol><symbol id="i-extract" viewBox="0 0 24 24"><path d="M12 20.500H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2h6l5 5V11"/><path d="M14 16.500h7M18.200 13.500l3 3-3 3"/></symbol><symbol id="i-find" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500"/><path d="M16 16l4.500 4.500"/></symbol><symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol><symbol id="i-dn" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol><symbol id="i-lf" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol><symbol id="i-rt" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.500h6V7M6.500 7l.8 13h9.400l.8-13"/></symbol><symbol id="i-wand" viewBox="0 0 24 24"><path d="M5 19L15 9M17.500 3v4M15.500 5h4M19 11v3M17.500 12.500h3M9 4v2.500M7.800 5.200h2.500"/></symbol></svg>
+<header class="bar">
+  <div class="brand"><img src="icon.svg" alt=""></div>
+  <div class="doc"><div class="docname" id="docName"></div><div class="docstate" id="docState"></div></div>
+  <div class="grow"></div>
+  <button class="b" id="bOpen" title="Открыть (Ctrl+O)"><svg class="ic"><use href="#i-open"/></svg>Открыть</button>
+  <button class="b" id="bScan" title="Фото документа превратить в чистый скан"><svg class="ic"><use href="#i-scan"/></svg>Сканер</button>
+  <i class="sep"></i>
+  <button class="b" id="bPrint" title="Печать (Ctrl+P)"><svg class="ic"><use href="#i-print"/></svg>Печать</button>
+  <div class="drop-wrap"><button class="b" id="bExport" title="Word, картинки, текст, сжатый PDF"><svg class="ic"><use href="#i-export"/></svg>Экспорт<svg class="ic"><use href="#i-down"/></svg></button>
+    <div class="menu" id="expMenu">
+      <button data-k="docx"><b>Word</b><span>.docx, можно править дальше</span></button>
+      <button data-k="jpg"><b>Картинки JPG</b><span>каждая страница отдельно</span></button>
+      <button data-k="png"><b>Картинки PNG</b><span>без потери качества</span></button>
+      <button data-k="txt"><b>Текст</b><span>.txt, только буквы</span></button>
+      <button data-k="small"><b>Сжатый PDF</b><span>для Telegram и почты</span></button>
+      <div class="msep"></div>
+      <label>Страницы <input id="expPages" placeholder="все (или 1-3, 5)"></label>
+      <label>Качество картинок <select id="expDpi"><option value="150">обычное (150)</option><option value="200" selected>хорошее (200)</option><option value="300">высокое (300)</option></select></label>
+    </div>
+  </div>
+  <div class="split"><button class="b main" id="bSave" title="Сохранить (Ctrl+S)">Сохранить</button><button class="b main" id="bSaveAs" title="Сохранить как… (Ctrl+Shift+S)">как…</button></div>
+  <button class="b icon" id="bHelp" title="Как пользоваться">?</button>
+</header>
+
+<main class="stage">
+  <section class="viewer" id="viewer">
+    <div class="welcome" id="welcome">
+      <svg class="sheet" viewBox="0 0 300 400" aria-hidden="true">
+        <rect x="0" y="0" width="300" height="400" rx="2" fill="#fff"/>
+        <g fill="#C6CEE2"><rect x="34" y="40" width="120" height="9" fill="#17214D"/><rect x="34" y="66" width="190" height="5"/><rect x="34" y="80" width="214" height="5"/><rect x="34" y="94" width="150" height="5"/>
+        <rect x="34" y="128" width="232" height="1"/><rect x="34" y="142" width="96" height="5"/><rect x="214" y="142" width="52" height="5"/><rect x="34" y="162" width="232" height="1"/><rect x="34" y="176" width="124" height="5"/><rect x="222" y="176" width="44" height="5"/><rect x="34" y="196" width="232" height="1"/></g>
+        <text x="34" y="222" font-size="13" font-weight="600" fill="#17214D">Итого</text><text x="266" y="222" font-size="13" font-weight="600" text-anchor="end" fill="#17214D">12 457,50</text>
+        <rect class="pick" x="196" y="207" width="76" height="22" rx="2" fill="none" stroke="#2F4FE0" stroke-width="1.6"/>
+        <g fill="#C6CEE2"><rect x="34" y="330" width="60" height="5"/><rect x="34" y="350" width="110" height="1.500" fill="#8E9ABF"/></g>
+        <g class="seal" fill="none" stroke="#2F4FE0"><circle cx="196" cy="318" r="47" stroke-width="5"/><circle cx="196" cy="318" r="33" stroke-width="1.800"/>
+        <path id="ring" d="M196 278.500a39.500 39.500 0 1 1-.1 0" stroke="none"/><text font-size="9.200" font-weight="600" letter-spacing="1.900" fill="#2F4FE0" stroke="none"><textPath href="#ring">ҚАБУЛ ШУД * ПРИНЯТО * ҚАБУЛ ШУД *</textPath></text>
+        <path d="M182 318l10 10 19-21" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></g>
+      </svg>
+      <div class="start">
+        <h1>Откройте документ</h1>
+        <p>PDF, Word, Excel или картинка. Можно перетащить файл прямо сюда. Оригинал останется нетронутым.</p>
+        <div class="cta"><button class="b light" id="bOpenBig"><svg class="ic"><use href="#i-open"/></svg>Открыть файл</button><button class="b ghost" id="bScanBig"><svg class="ic"><use href="#i-scan"/></svg>Отсканировать фото</button></div>
+        <div class="recent" id="recent"></div>
+      </div>
+    </div>
+    <div class="pages" id="pages"></div>
+  </section>
+
+  <aside class="rail">
+    <div class="railhead"><span>Страницы</span>
+      <button id="bInsert" title="Вставить PDF или картинку после текущей страницы"><svg class="ic"><use href="#i-insert"/></svg></button>
+      <button id="bExtract" title="Сохранить выбранные страницы отдельным файлом"><svg class="ic"><use href="#i-extract"/></svg></button>
+      <button id="bRotate" title="Повернуть текущую страницу"><svg class="ic"><use href="#i-rotate"/></svg></button></div>
+    <div class="thumbs" id="thumbs"></div>
+  </aside>
+
+  <aside class="panel" id="panel">
+    <div class="psec" id="secHint"><h2 id="hintTitle">Править текст</h2><p class="phint" id="hintText"></p></div>
+    <div class="psec" id="secMove">
+      <h2>Положение</h2>
+      <div class="pad"><button data-m="0,-1" title="Выше"><svg class="ic"><use href="#i-up"/></svg></button><button data-m="-1,0" title="Левее"><svg class="ic"><use href="#i-lf"/></svg></button><button data-m="1,0" title="Правее"><svg class="ic"><use href="#i-rt"/></svg></button><button data-m="0,1" title="Ниже"><svg class="ic"><use href="#i-dn"/></svg></button></div>
+      <p class="phint" id="moveInfo">Шаг 0,2 мм, с Shift 2 мм. Или потяните строку мышкой.</p>
+    </div>
+    <div class="psec" id="secText">
+      <h2>Текст</h2>
+      <label class="row"><span>Шрифт</span><select id="pFamily"></select></label>
+      <div class="row"><span>Размер</span>
+        <div class="inl"><input type="number" id="pSize" min="2" max="1000" step="0.5"><button class="tg" id="pBold" title="Жирный"><b>Ж</b></button><button class="tg" id="pItalic" title="Курсив"><i>К</i></button><input type="color" id="pColor" title="Цвет"></div>
+      </div>
+      <div class="row"><span>Выравнивание</span>
+        <div class="seg" id="pAlign">
+          <button data-a="left" title="Держать левый край"><svg viewBox="0 0 24 24"><path d="M3 5h18M3 10h12M3 15h18M3 20h12" stroke="currentColor" stroke-width="2"/></svg></button>
+          <button data-a="center" title="Держать центр"><svg viewBox="0 0 24 24"><path d="M3 5h18M6 10h12M3 15h18M6 20h12" stroke="currentColor" stroke-width="2"/></svg></button>
+          <button data-a="right" title="Держать правый край (для сумм)"><svg viewBox="0 0 24 24"><path d="M3 5h18M9 10h12M3 15h18M9 20h12" stroke="currentColor" stroke-width="2"/></svg></button>
+        </div>
+      </div>
+      <label class="chk"><input type="checkbox" id="pFit" checked> Сжимать, если не помещается</label>
+      <p class="orig" id="pOrig"></p>
+      <div class="btns" id="editBtns"><button class="primary" id="bApply">Применить</button><button id="bCancel">Отмена</button></div>
+    </div>
+    <div class="psec" id="secImg">
+      <p class="phint" id="imgInfo">Щёлкните по картинке на странице, чтобы выделить её.</p>
+      <div class="btns"><button class="danger" id="bDelImg" disabled>Удалить картинку</button></div>
+    </div>
+    <div class="psec" id="secErase">
+      <label class="chk"><input type="checkbox" id="eWrite"> Вписать новый текст на это место</label>
+      <label class="chk sub"><input type="checkbox" id="eSameColor" checked> Цвет как у стёртой надписи</label>
+      <label class="chk"><input type="checkbox" id="eFill" checked> Закрасить цветом фона</label>
+    </div>
+    <div class="psec" id="secSign">
+      <div class="sigs" id="sigList"></div>
+      <div class="btns"><button id="bAddSign" title="Фото подписи: белый фон уберётся">Подпись</button><button id="bAddStamp" title="Фото печати: белый фон уберётся">Печать</button><button id="bAddPhoto" title="Обычная картинка или фото, фон остаётся">Фото</button></div>
+      <label class="row"><span>Прозрачность</span><input type="range" id="pOpacity" min="30" max="100" value="100"></label>
+      <p class="phint">Подпись и печать: снимите на белом листе, фон уберётся сам. «Фото» вставляет картинку как есть.</p>
+    </div>
+  </aside>
+
+  <nav class="dock" aria-label="Инструменты">
+    <button class="tool" data-tool="edit" title="Править и двигать текст (E)"><svg class="ic"><use href="#i-edit"/></svg><span>Править</span></button>
+    <button class="tool" data-tool="add" title="Добавить новый текст (T)"><svg class="ic"><use href="#i-add"/></svg><span>Добавить</span></button>
+    <button class="tool" data-tool="sign" title="Подпись и печать (P)"><svg class="ic"><use href="#i-sign"/></svg><span>Подпись</span></button>
+    <button class="tool" data-tool="img" title="Выделить и удалить картинку (I)"><svg class="ic"><use href="#i-img"/></svg><span>Картинки</span></button>
+    <button class="tool" data-tool="erase" title="Стереть область, подходит и для сканов (R)"><svg class="ic"><use href="#i-erase"/></svg><span>Стереть</span></button>
+    <i class="sep"></i>
+    <button class="rnd" id="bUndo" title="Отменить (Ctrl+Z)"><svg class="ic"><use href="#i-undo"/></svg></button>
+    <button class="rnd" id="bRedo" title="Повторить (Ctrl+Y)"><svg class="ic"><use href="#i-redo"/></svg></button>
+  </nav>
+
+  <div class="view">
+    <span id="pageInfo"></span>
+    <button class="rnd" id="bFind" title="Найти в документе (Ctrl+F)"><svg class="ic"><use href="#i-find"/></svg></button>
+    <button class="rnd" id="bZoomOut" title="Уменьшить (Ctrl −)"><svg class="ic"><use href="#i-minus"/></svg></button>
+    <select id="zoomSel" title="Масштаб">
+      <option value="0.5">50 %</option><option value="0.75">75 %</option><option value="1">100 %</option>
+      <option value="1.25">125 %</option><option value="1.5">150 %</option><option value="2">200 %</option>
+      <option value="3">300 %</option><option value="4">400 %</option><option value="fit">По ширине</option>
+    </select>
+    <button class="rnd" id="bZoomIn" title="Увеличить (Ctrl +)"><svg class="ic"><use href="#i-plus"/></svg></button>
+  </div>
+  <div class="status"><span id="status"></span></div>
+</main>
+
+<section class="scan" id="scan" aria-label="Сканер">
+  <header class="bar"><div class="brand"><svg class="ic"><use href="#i-scan"/></svg></div><div class="doc"><div class="docname">Сканер</div><div class="docstate" id="scanState"></div></div><div class="grow"></div>
+    <button class="b" id="scAdd"><svg class="ic"><use href="#i-plus"/></svg>Добавить фото</button>
+    <button class="b" id="scNew">Новый документ</button><button class="b main" id="scDone">Готово</button>
+    <button class="b icon" id="scClose" title="Закрыть (Esc)"><svg class="ic"><use href="#i-x"/></svg></button></header>
+  <div class="scempty" id="scEmpty"><h1>Добавьте фото документа</h1>
+    <p>Программа сама найдёт лист, выпрямит его и уберёт тени. Текст станет чёрным, а печать останется синей, как настоящая.</p>
+    <div class="cta"><button class="b light" id="scAddBig"><svg class="ic"><use href="#i-plus"/></svg>Выбрать фото</button></div>
+    <p class="tip">Можно сразу несколько или перетащить сюда. Снимайте сверху, чтобы лист целиком был в кадре.</p></div>
+  <div class="scmain">
+    <div class="scphoto" id="scPhoto"><div class="phwrap" id="phWrap"><img id="phImg" alt="" draggable="false"><svg id="phSvg"><path id="phShade" fill-rule="evenodd"/><polygon id="phPoly"/></svg><div class="loupe" id="loupe"></div></div></div>
+    <div class="scres"><img id="resImg" alt=""></div>
+  </div>
+  <div class="scdock">
+    <div class="seg3" id="scMode"><button data-m="color">Цвет, печать живая</button><button data-m="gray">Серый</button><button data-m="photo">Как на фото</button></div>
+    <i class="sep"></i><button class="b" id="scRot"><svg class="ic"><use href="#i-rotate"/></svg>Повернуть</button><button class="b" id="scAuto"><svg class="ic"><use href="#i-wand"/></svg>Найти углы</button><button class="b" id="scDel"><svg class="ic"><use href="#i-trash"/></svg>Убрать</button>
+    <i class="sep"></i><div class="strip" id="scStrip"></div>
+  </div>
+</section>
+
+<div class="toast" id="toast" role="status"></div>
+<div class="bubble" id="bubble"></div>
+<div class="modal" id="imgModal"><div class="mbox">
+  <div class="mhead">Это фото документа? <button class="mx" data-close aria-label="Закрыть"><svg class="ic"><use href="#i-x"/></svg></button></div>
+  <p class="pwmsg">Сканер выпрямит лист, уберёт тени и сохранит цвет печати. Или откройте картинку как есть.</p>
+  <div class="btns"><button class="primary" id="imScan">Отсканировать</button><button id="imOpen">Открыть как есть</button></div>
+</div></div>
+<div class="modal" id="helpModal"><div class="mbox wide">
+  <div class="mhead">Как пользоваться <button class="mx" data-close aria-label="Закрыть"><svg class="ic"><use href="#i-x"/></svg></button></div>
+  <div class="help">
+    <h4>Править текст (E)</h4><p>Щёлкните по строке, исправьте, нажмите Enter. Буквы берутся из родного шрифта файла. Старый текст удаляется из файла, соседний не сдвигается. Для сумм в таблице выберите справа «правый край».</p>
+    <h4>Сдвинуть текст</h4><p>Потяните строку мышкой: программа покажет сдвиг в миллиметрах и подскажет линию соседних строк. Точнее: стрелки на клавиатуре (0,2 мм), с Shift (2 мм). Несколько строк: щёлкайте с Ctrl.</p>
+    <h4>Сканер</h4><p>Добавьте фото документа. Программа найдёт лист, выпрямит его, уберёт тени. Печать остаётся синей, текст чёрным. Углы можно поправить мышкой.</p>
+    <h4>Добавить текст (T)</h4><p>Щёлкните в любом месте листа и печатайте. Shift+Enter — новая строка.</p>
+    <h4>Подпись и печать (P)</h4><p>«Подпись» или «Печать»: снимок на белом листе, фон уберётся сам. «Фото»: картинка как есть. Выберите картинку, щёлкните на листе, двигайте и тяните за уголок, Enter.</p>
+    <h4>Картинки (I)</h4><p>Щёлкните по гербу, логотипу или фото и нажмите Delete.</p>
+    <h4>Стереть (R)</h4><p>Обведите мышкой область — она очистится. Работает и на сканах. Потом можно написать поверх.</p>
+    <h4>Страницы</h4><p>Наведите мышку на миниатюру слева: повернуть, выше, ниже, удалить. «Вставить файл» — склеить с другим PDF или картинкой. «Извлечь страницы» — сохранить часть отдельно.</p>
+    <h4>Экспорт и печать</h4><p>«Экспорт» — в Word, картинки JPG/PNG, текст или сжатый PDF для Telegram и почты. «Печать» (Ctrl+P) печатает документ со всеми правками.</p>
+    <h4>Клавиши</h4><p>Ctrl+O открыть · Ctrl+S сохранить · Ctrl+Shift+S сохранить как · Ctrl+Z отменить · Ctrl+Y повторить · Ctrl+F найти · Ctrl+P печать · Ctrl + колёсико — масштаб · Esc — отмена.</p>
+    <h4>Важно</h4><p>Оригинал не меняется: первое сохранение создаёт файл «…_изменён.pdf» рядом. Открывается PDF, Word, Excel и картинки. Файлы с паролем: программа спросит пароль, сохранённая копия будет без пароля.</p>
+  </div>
+</div></div>
+<div class="modal" id="pwModal"><div class="mbox">
+  <div class="mhead">Пароль к файлу <button class="mx" data-close aria-label="Закрыть"><svg class="ic"><use href="#i-x"/></svg></button></div>
+  <p class="pwmsg" id="pwMsg">Файл защищён паролем.</p>
+  <input type="password" id="pwInput" placeholder="Пароль" autocomplete="off">
+  <div class="btns" style="margin-top:12px"><button class="primary" id="pwOk">Открыть</button><button data-close>Отмена</button></div>
+</div></div>
+<div class="modal" id="recModal"><div class="mbox wide">
+  <div class="mhead">Есть несохранённая работа <button class="mx" data-close aria-label="Закрыть"><svg class="ic"><use href="#i-x"/></svg></button></div>
+  <p class="pwmsg">Программа закрылась раньше, чем вы сохранили эти файлы. Правки целы.</p>
+  <div id="recList"></div>
+</div></div>
+<div class="deadbar" id="deadBar">Программа закрылась. Закройте это окно и откройте её снова ярлыком: несохранённая работа вернётся.</div>
+<div class="findbar" id="findbar">
+  <input id="findInput" placeholder="Найти в документе…" spellcheck="false">
+  <span id="findCount"></span>
+  <button id="findPrev" title="Предыдущее (Shift+Enter)"><svg class="ic"><use href="#i-up"/></svg></button><button id="findNext" title="Следующее (Enter)"><svg class="ic"><use href="#i-dn"/></svg></button><button id="findClose" title="Закрыть (Esc)"><svg class="ic"><use href="#i-x"/></svg></button>
+</div>
+<div class="drop" id="drop">Отпустите файл</div>
+<script src="app.js"></script>
+<script src="move.js"></script>
+<script src="scan.js"></script>
+<script>init();</script>
+</body>
+</html>
