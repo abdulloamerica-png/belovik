@@ -173,7 +173,7 @@ def _own(w, same):
 
 def _alphabet(t):
     """В одном слове не бывает русских и английских букв сразу: похожие (А и A, С и C) приводим к алфавиту слова или строки."""
-    words = t.split(" ")
+    words = t.replace("‚", ",").replace("‘", "'").split(" ")     # движок иногда отдаёт запятую нижней кавычкой: на вид одно и то же
     own = [_own(w, _CYR + _LAT) for w in words]
     line = set(own) - {""}
     line = line.pop() if len(line) == 1 else ""

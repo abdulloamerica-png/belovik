@@ -50,7 +50,7 @@ async function sizeTip(el) {
   if (tip.el !== el || !el.isConnected || st.editing || document.body.classList.contains('moving')) return;
   const f = st.fonts.find((x) => x.id === sp.family), num = (v) => String(Math.round(v * 10) / 10).replace('.', ',');
   measureCtx.font = cssFont(sp, 20); const mm = measureCtx.measureText('0').actualBoundingBoxAscent / 20 * 25.4 / 72;
-  el.dataset.tip = `${sp.scan ? (f ? f.name : '') : sp.font || (f ? f.name : '')}${sp.bold ? ', жирный' : ''}${sp.italic ? ', курсив' : ''}, размер ${num(sp.size)}, высота цифр ${num(mm)} мм`;
+  el.dataset.tip = `${sp.scan ? (f ? f.name : '') : /BelovikSkan/.test(sp.font) ? 'Буквы этого листа' : sp.font || (f ? f.name : '')}${sp.bold ? ', жирный' : ''}${sp.italic ? ', курсив' : ''}, размер ${num(sp.size)}, высота цифр ${num(mm)} мм`;
   showTip(el);
 }
 function showTip(el) {

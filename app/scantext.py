@@ -31,15 +31,15 @@ def draw(path, text, height):
     return _ink(np.frombuffer(px.samples, np.uint8).reshape(px.height, px.width))
 
 
-def match_font(gray, text, font_path, usual=None):
+def match_font(gray, text, font_path, usual=None, only=None, pen=None):
     """Подбирает гарнитуру по картинке: рисует тот же текст каждым шрифтом и сравнивает точки и пропорции.
     usual: {(гарнитура, жирный, курсив): доля строк листа}. Мелкие буквы похожи во всех шрифтах, и тогда решают соседи."""
     u = (usual or {}).items()
     near = lambda k: .18 * sum(v for q, v in u if q[0] == k[0]) + .12 * sum(v for q, v in u if q[1:] == k[1:])
-    return max(font_scores(gray, text, font_path).items(), key=lambda q: q[1] + near(q[0]))[0]
+    return max(font_scores(gray, text, font_path, only, pen).items(), key=lambda q: q[1] + near(q[0]))[0]
 
 
-def font_scores(gray, text, font_path):
+def font_scores(gray, text, font_path, only=None, pen=None):
     src = _ink(gray)
     if src is None or not text.strip():
         return {("times", False, False): 0.0}
@@ -48,8 +48,10 @@ def font_scores(gray, text, font_path):
     a = cv2.GaussianBlur(cv2.resize(src, (W, H), interpolation=cv2.INTER_AREA), (0, 0), 1.2)
     out = {}
     for fam, b, i in CANDIDATES:
+        if only and fam != only:
+            continue
         path = font_path(fam, b, i)
-        t = draw(path, text, H) if path else None
+        t = (pen or draw)(path, text, H) if path else None
         if t is None:
             continue
         ratio = (t.shape[1] / t.shape[0]) / (src.shape[1] / src.shape[0])

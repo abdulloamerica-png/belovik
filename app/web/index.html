@@ -69,6 +69,7 @@
   <canvas class="rul t" id="rulT" aria-hidden="true"></canvas><canvas class="rul l" id="rulL" aria-hidden="true"></canvas><i class="rul c"></i>
   <aside class="review" id="review" aria-label="Проверка"><header><h2>Перед отправкой</h2><button class="mx" id="rvClose" title="Закрыть (Esc)"><svg class="ic"><use href="#i-x"/></svg></button></header><div id="rvBody"></div></aside>
 
+  <aside class="review live" id="live" aria-label="Живой скан"><header><h2>Живой скан</h2><button class="mx" id="lvClose" title="Закрыть"><svg class="ic"><use href="#i-x"/></svg></button></header><div id="lvBody"></div></aside>
   <aside class="panel" id="panel">
     <div class="psec" id="secHint"><h2 id="hintTitle">Править текст</h2><p class="phint" id="hintText"></p></div>
     <div class="psec" id="secMove">
@@ -135,6 +136,7 @@
   </div>
   <div class="status"><span id="status"></span></div>
   <div class="ocrstate" id="ocrState" role="status"></div>
+  <div class="livebar" id="liveBar" role="status"><span id="liveText">Это скан</span><button id="bLive" title="Собрать лист заново: живой текст, ровные линии, печать отдельно">Сделать живым</button></div>
 </main>
 
 <section class="scan" id="scan" aria-label="Сканер">
@@ -216,6 +218,7 @@
 <script src="scan.js"></script>
 <script src="view.js"></script>
 <script src="check.js"></script>
+<script src="live.js"></script>
 <script>init();</script>
 </body>
 </html>

@@ -143,6 +143,7 @@ class State:
         self.pending = None       # файл, который не открылся сам (например, нужен пароль)
         self.last_ping = 0.0
         self.bye_at = 0.0
+        self.alive = None                 # последний «живой» лист: папка работы и отпечаток вида
         self.ocr = {}                     # прочитанные сканы: номер объекта страницы -> строки
         self.orig = None                  # файл как был при открытии (для «что изменено»)
         self.pages = {}                   # открытые окна: номер страницы и время последнего сигнала
@@ -1557,6 +1558,100 @@ def read_scan(n):
             return {"lines": len(scan_spans(S.doc[n]))}
 
 
+# ------------------------------------------------------- живой скан ----
+def _stamp_of(page):
+    """Отпечаток вида листа: по нему видно, правили ли лист с тех пор."""
+    import zlib
+    return zlib.crc32(page.get_pixmap(dpi=60, alpha=False).samples)
+
+
+def _alive_run(job):
+    r = subprocess.run([sys.executable, os.path.join(APP_DIR, "alive.py"), job], capture_output=True, timeout=240,
+                       creationflags=NO_WINDOW, env={**os.environ, "OMP_THREAD_LIMIT": "4"})
+    if r.returncode or not os.path.exists(os.path.join(job, "page.pdf")):
+        log_error("alive: " + r.stderr.decode("utf-8", "replace")[-1500:])
+        raise UserError("Не получилось оживить этот лист. Он остался как был, править его можно обычным способом.")
+    with open(os.path.join(job, "report.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _alive_put(n, job, doc_id, mark, msg):
+    """Ставит собранный лист на место прежнего (отменяется одной кнопкой)."""
+    with LOCK:
+        doc = need_doc()
+        if S.doc_id != doc_id or n >= doc.page_count or _stamp_of(doc[n]) != mark:
+            raise UserError("Пока лист собирался, он изменился. Ваши правки на месте, оживление не применено.")
+        backup = doc.tobytes()
+        with fitz.open(os.path.join(job, "page.pdf")) as new:
+            doc.insert_pdf(new, start_at=n)
+        doc.delete_page(n + 1)
+        S.alive = {"job": job, "doc": doc_id, "mark": _stamp_of(doc[n])}
+        return structural(backup, msg, n)
+
+
+ALIVE_DIR, ALIVE_JOBS = "belovik_live_", []
+
+
+def alive_clean(old=False):
+    """Рабочие папки «живого скана» лежат во временной папке Windows. В них картинка документа, поэтому не копим."""
+    import glob
+    import shutil
+    import tempfile
+    jobs = list(ALIVE_JOBS)
+    if old:                                                     # остались после падения программы
+        jobs += [p for p in glob.glob(os.path.join(tempfile.gettempdir(), ALIVE_DIR + "*")) if time.time() - os.path.getmtime(p) > 86400]
+    for p in jobs:
+        shutil.rmtree(p, ignore_errors=True)
+    ALIVE_JOBS.clear()
+    S.alive = None
+
+
+def alive_make(req):
+    """Фото листа собираем заново: живой текст буквами этого же листа, линии, печать отдельно. Каждое слово сверено с фото."""
+    import tempfile
+    n = int(req["page"])
+    with OCR_RUN:
+        with LOCK:
+            page = need_doc()[n]
+            if not scan_page(page):
+                raise UserError("Этот лист не скан: его текст и так живой.")
+            k, doc_id, mark = min(300 / 72, 3508 / max(page.rect.width, page.rect.height)), S.doc_id, _stamp_of(page)
+            png = page.get_pixmap(matrix=fitz.Matrix(k, k), alpha=False).tobytes("png")
+        alive_clean()
+        job = tempfile.mkdtemp(prefix=ALIVE_DIR)
+        ALIVE_JOBS.append(job)
+        with open(os.path.join(job, "sheet.png"), "wb") as f:
+            f.write(png)
+        with open(os.path.join(job, "meta.json"), "w", encoding="utf-8") as f:
+            json.dump({"k": k}, f)
+        rep = _alive_run(job)
+        if rep["words"] < 3:
+            raise UserError("На этом листе почти нет печатного текста, оживлять нечего.")
+        return {**_alive_put(n, job, doc_id, mark, "Лист собран заново."), "report": rep}
+
+
+def alive_say(req):
+    """Ответы человека по сомнительным словам: собираем лист ещё раз, теперь с ними."""
+    n, a = int(req["page"]), S.alive
+    if not a or a["doc"] != S.doc_id or not os.path.exists(os.path.join(a["job"], "study.pkl")):
+        raise UserError("Этот лист уже нельзя дособрать. Слова можно вписать обычной правкой.")
+    with LOCK:
+        if _stamp_of(need_doc()[n]) != a["mark"]:
+            raise UserError("Лист уже правили. Отмените правки (Ctrl+Z) и нажмите ещё раз или впишите слова обычной правкой.")
+    with OCR_RUN:
+        said = os.path.join(a["job"], "said.json")
+        old = {}
+        if os.path.exists(said):
+            with open(said, encoding="utf-8") as f:
+                old = json.load(f)
+        for w in req.get("said", []):
+            old[str(int(w["id"]))] = [" ".join(str(w["text"]).split())[:200], float(w["px"][0]), float(w["px"][1])]
+        with open(said, "w", encoding="utf-8") as f:
+            json.dump(old, f, ensure_ascii=False)
+        rep = _alive_run(a["job"])
+        return {**_alive_put(n, a["job"], a["doc"], a["mark"], "Слова ожили."), "report": rep}
+
+
 CUT = 2                       # во сколько раз крупнее сравниваем строку «была и есть»: при 1 правка в шрифте 5,5 пт терялась
 
 
@@ -2470,6 +2565,10 @@ class Handler(BaseHTTPRequestHandler):
             if route == "scan_drop":
                 S.scans.pop(req.get("id"), None)
                 return self.send(200, {"ok": True})
+            if route == "alive":
+                return self.send(200, alive_make(req))
+            if route == "alive_say":
+                return self.send(200, alive_say(req))
             if route == "scan_finish":
                 return self.send(200, scan_finish(req))
             if route == "move_text":
@@ -2571,11 +2670,13 @@ def watchdog(started):
             silent = now - started > 90   # окно так и не появилось
         if closed or silent:
             flush_recovery()
+            alive_clean()
             os._exit(0)
 
 
 def main():
     port = 17345
+    alive_clean(old=True)
     args = sys.argv[1:]
     if "--port" in args:
         i = args.index("--port")
