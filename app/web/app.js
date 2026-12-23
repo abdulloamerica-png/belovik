@@ -94,6 +94,7 @@ function updateChrome() {
 /* ---------------------------------------------------------- страницы ---- */
 function buildPages() {
   const wrap = $('#pages');
+  st.pageEls.forEach((el) => { if (el._ctl) el._ctl.abort(); const u = el.querySelector('img').src; if (u.startsWith('blob:')) URL.revokeObjectURL(u); });
   wrap.innerHTML = ''; st.pageEls = []; st.spans = {};
   st.info.pages.forEach((_, n) => {
     const el = document.createElement('div'); el.className = 'page'; el.dataset.n = n;
@@ -117,20 +118,26 @@ function layoutPages() {
   renderVisible();
 }
 
+let zoomT = 0;
+function zoomSettle() { clearTimeout(zoomT); zoomT = setTimeout(() => { zoomT = 0; renderVisible(); }, 150); }
 function renderPage(n) {
   const el = st.pageEls[n]; if (!el) return Promise.resolve();
   const pv = st.info.pv[n];
   const s = Math.min(6, Math.round(K() * (window.devicePixelRatio || 1) * 100) / 100);
   const key = pageKey(n) + '@' + s;
   let p = Promise.resolve();
+  if (zoomT && el.dataset.key) return p;             // колёсико ещё крутят: нарисуем один раз, когда остановится
   if (el.dataset.key !== key) {
     el.dataset.key = key;
-    p = new Promise((res) => {
-      const nu = new Image();
-      nu.onload = () => { if (el.dataset.key === key) el.querySelector('img').src = nu.src; res(); };
-      nu.onerror = () => res();
-      nu.src = `/api/page?n=${n}&s=${s}&v=${key}`;
-    });
+    if (el._ctl) el._ctl.abort();                    // прежний размер уже не нужен
+    const ctl = el._ctl = new AbortController();
+    p = fetch(`/api/page?n=${n}&s=${s}&v=${key}`, { signal: ctl.signal }).then((r) => { if (!r.ok) throw new Error('page'); return r.blob(); }).then(async (b) => {
+      const u = URL.createObjectURL(b), nu = new Image();
+      nu.src = u; await nu.decode().catch(() => {});
+      if (el.dataset.key !== key || !el.isConnected) { URL.revokeObjectURL(u); return; }
+      const img = el.querySelector('img'), old = img.src; img.src = u;
+      if (old.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(old), 4000);
+    }).catch(() => { if (el.dataset.key === key) el.dataset.key = ''; });
   }
   if (st.tool === 'edit') loadSpans(n);
   if (st.tool === 'img') loadImages(n);
@@ -574,7 +581,7 @@ function setZoom(z, keepFit, at) {
     o.value = String(st.zoom); o.textContent = Math.round(st.zoom * 100) + ' %'; sel.value = o.value;
   }
   if (st.info && st.info.open) {
-    layoutPages();
+    layoutPages(); zoomSettle();
     if (pel) { const q = pel.getBoundingClientRect(); viewer.scrollTop += q.top + fy * q.height - ay; viewer.scrollLeft += q.left + fx * q.width - ax; }
     else viewer.scrollTop = rel * viewer.scrollHeight - viewer.clientHeight / 2;
   }

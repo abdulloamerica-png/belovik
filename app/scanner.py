@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 A4 = 297 / 210
+CARD = 85.6 / 53.98                          # удостоверение, банковская карта
 MODES = ("color", "gray", "photo")
 
 
@@ -93,6 +94,16 @@ def _refine(quad, gray):
     return out if np.abs(out - quad).max() < 0.05 * max(h, w) else quad
 
 
+def ready_picture(bgr):
+    """Готовая картинка (снимок экрана, макет, чистый скан), а не фото: кромка со всех сторон идеально ровная, у камеры там всегда зерно.
+    Такую берём целиком и ничего в ней не меняем."""
+    g = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    k = np.ones((3, 3), np.uint8)
+    even = (cv2.dilate(g, k) - cv2.erode(g, k)) <= 1
+    m = max(4, min(g.shape) // 50)
+    return min(float(x.mean()) for x in (even[:m], even[-m:], even[:, :m], even[:, -m:])) > .9
+
+
 def find_quad(bgr):
     """(углы в долях 0..1, уверенность 0..1). Не нашёл лист: весь кадр, уверенность 0."""
     full = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], np.float32)
@@ -170,7 +181,12 @@ def true_ratio(q, W, H):
 def flatten(bgr, quad, rot=0, limit=3508):
     """Вырезает лист по углам и выпрямляет. Почти A4 становится ровно A4."""
     H, W = bgr.shape[:2]
-    q = np.asarray(quad, np.float32) * np.array([W, H], np.float32)
+    q = np.asarray(quad, np.float32)
+    if np.abs(q - np.array([[0, 0], [1, 0], [1, 1], [0, 1]], np.float32)).max() < .004:      # весь кадр: пропорции не трогаем
+        k = min(limit / max(W, H), 1)
+        out = cv2.resize(bgr, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else bgr.copy()
+        return np.ascontiguousarray(np.rot90(out, -(int(rot) // 90 % 4)))
+    q = q * np.array([W, H], np.float32)
     c = q.mean(axis=0)
     q = c + (q - c) * 0.996                    # чуть внутрь, чтобы не захватить кромку стола
     top, right, bot, left = (np.linalg.norm(q[(i + 1) % 4] - q[i]) for i in range(4))
@@ -178,10 +194,9 @@ def flatten(bgr, quad, rot=0, limit=3508):
     if w < 8 or h < 8:
         raise ValueError("слишком маленькая область")
     r = true_ratio(q, W, H) or h / w
-    if 1.24 < r < 1.62:                        # лист A4: допуск на неточность углов
-        r = A4
-    elif 1.24 < 1 / r < 1.62:
-        r = 1 / A4
+    side = max(r, 1 / r)
+    known = A4 if 1.24 < side < 1.52 else CARD if abs(side - CARD) < .06 else side       # допуск на неточность углов
+    r = known if r > 1 else 1 / known
     if r > h / w:                              # растягиваем укороченную сторону, ничего не теряя
         h = w * r
     else:

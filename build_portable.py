@@ -29,7 +29,7 @@ DISTINFO = ("pymupdf-", "pillow-", "numpy-", "pdf2docx-", "python_docx-", "lxml-
             "fonttools-", "fire-", "termcolor-", "networkx-", "typing_extensions-")
 ROOT_FILES = ["python.exe", "pythonw.exe", "python3.dll", f"python{sys.version_info.major}{sys.version_info.minor}.dll",
               "vcruntime140.dll", "vcruntime140_1.dll", "LICENSE.txt"]
-VERSION = "3.2"
+VERSION = "3.3"
 STDLIB_SKIP = {"site-packages", "test", "idlelib", "turtledemo", "ensurepip", "lib2to3", "__pycache__"}
 
 # чего в установщике быть не должно: видео в OpenCV, модели разметки PyMuPDF (без onnxruntime не работают), чужие тесты

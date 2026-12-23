@@ -130,7 +130,7 @@ class State:
         self.undo = []
         self.redo = []
         self.pv = []          # версия каждой страницы (для обновления картинок)
-        self.doc_id = 0
+        self.doc_id = int(time.time() * 1000)   # не повторяется и после перезапуска: по нему окно отличает картинки разных файлов
         self.struct = 0       # растёт, когда меняется состав/порядок/поворот страниц
         self.dirty = False
         self.protected = False
@@ -312,6 +312,15 @@ def remember_recent(path):
 
 
 RECENT_PNG = {}
+
+
+def fast_png(samples, h, w, n):
+    """PNG без потерь, но с лёгким сжатием: в 10 раз быстрее обычного."""
+    import cv2
+    import numpy as np
+    a = np.frombuffer(samples, np.uint8).reshape(h, w, n)
+    a = a[:, :, 0] if n == 1 else cv2.cvtColor(a[:, :, :3].copy() if n > 3 else a, cv2.COLOR_RGB2BGR)
+    return cv2.imencode(".png", a, [cv2.IMWRITE_PNG_COMPRESSION, 1])[1].tobytes()
 
 
 def recent_thumb(path):
@@ -1627,6 +1636,9 @@ def alive_make(req):
         rep = _alive_run(job)
         if rep["words"] < 3:
             raise UserError("На этом листе почти нет печатного текста, оживлять нечего.")
+        if rep["alive"] < .45 * rep["words"]:                   # макет, ноты, удостоверение: вышла бы каша из сомнений
+            alive_clean()
+            raise UserError("Этот лист не похож на обычный документ с текстом, поэтому я оставил его как был. Строки можно править по одной.")
         return {**_alive_put(n, job, doc_id, mark, "Лист собран заново."), "report": rep}
 
 
@@ -2178,19 +2190,20 @@ def scan_add(data, name):
             raise UserError("Это фото iPhone в формате HEIC, он пока не читается. На телефоне: Настройки, Камера, Форматы, "
                             "«Наиболее совместимые». Или отправьте фото себе через Telegram: оно станет JPG.")
         raise UserError(f"«{name}» не похоже на фото.")
-    quad, conf = SC.find_quad(img)
+    ready = SC.ready_picture(img)
+    quad, conf = (SC.np.array([[0, 0], [1, 0], [1, 1], [0, 1]], SC.np.float32), 1.0) if ready else SC.find_quad(img)
     k = min(1.0, 1500 / max(img.shape[:2]))
     import cv2
     prev = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else img
     sid = uuid.uuid4().hex[:12]
     with LOCK:
         S.scans[sid] = {"id": sid, "name": name, "data": SC.jpeg(img, 95), "prev": prev, "quad": quad.tolist(), "auto": quad.tolist(),
-                        "conf": conf, "mode": "color", "rot": 0, "w": prev.shape[1], "h": prev.shape[0]}
+                        "conf": conf, "ready": ready, "mode": "photo" if ready else "color", "rot": 0, "w": prev.shape[1], "h": prev.shape[0]}
     return scan_public(S.scans[sid])
 
 
 def scan_public(s):
-    return {k: s[k] for k in ("id", "name", "quad", "auto", "conf", "mode", "rot", "w", "h")}
+    return {k: s[k] for k in ("id", "name", "quad", "auto", "conf", "ready", "mode", "rot", "w", "h")}
 
 
 def scan_get(sid):
@@ -2386,13 +2399,15 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def send(self, code, body, ctype="application/json; charset=utf-8", cache=False):
+    def send(self, code, body, ctype="application/json; charset=utf-8", fresh=False):
         if isinstance(body, (dict, list)):
             body = json.dumps(body, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "max-age=31536000" if cache else "no-store")
+        self.send_header("Cache-Control", "no-store")                # документы не должны оседать в памяти браузера на диске
+        if fresh:
+            self.send_header("Clear-Site-Data", '"cache"')           # картинки, которые накопили прежние версии
         self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
         self.end_headers()
         self.wfile.write(body)
@@ -2437,8 +2452,8 @@ class Handler(BaseHTTPRequestHandler):
                             raise UserError("Этой страницы в исходном файле не было.")
                     s = min(max(float(q.get("s", 1.5)), 0.1), 6)
                     pix = page.get_pixmap(matrix=fitz.Matrix(s, s), alpha=False)
-                    png = pix.tobytes("png")
-                return self.send(200, png, "image/png", cache=True)
+                    raw = pix.samples, pix.height, pix.width, pix.n
+                return self.send(200, fast_png(*raw), "image/png")     # упаковка уже без замка: остальные не ждут
             if route == "spans":
                 with LOCK:
                     page = need_doc()[int(q["n"])]
@@ -2466,7 +2481,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"hits": search_doc(q.get("q", ""))})
             if route == "recent_thumb":
                 png = recent_thumb(q.get("path", ""))
-                return self.send(200, png, "image/png", cache=True) if png else self.send(404, {"error": "нет картинки"})
+                return self.send(200, png, "image/png") if png else self.send(404, {"error": "нет картинки"})
             if route == "recovery":
                 return self.send(200, list_recovery())
             if route == "recent":
@@ -2480,7 +2495,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not re.fullmatch(r"[0-9a-f]{12}", sid):
                     return self.send(404, {"error": "нет"})
                 with open(os.path.join(SIG_DIR, sid + ".png"), "rb") as f:
-                    return self.send(200, f.read(), "image/png", cache=True)
+                    return self.send(200, f.read(), "image/png")
             if route in ("download", "print.pdf"):
                 # print.pdf: текущий документ со всеми правками (даже несохранёнными) для окна печати
                 with LOCK:
@@ -2625,7 +2640,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404, {"error": "нет файла"})
         with open(full, "rb") as f:
             data = f.read()
-        return self.send(200, data, MIME.get(os.path.splitext(full)[1], "application/octet-stream"))
+        return self.send(200, data, MIME.get(os.path.splitext(full)[1], "application/octet-stream"), fresh=rel == "index.html")
 
 
 LOG_FILE = os.path.join(DATA_DIR, "errors.log")

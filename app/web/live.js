@@ -2,10 +2,15 @@
 /* Живой скан: лист собирается заново буквами этого же листа, каждое слово сверено с фото. В чём программа не уверена, спрашивает у человека. */
 const live = { busy: false, page: -1, doubt: [], said: new Map(), rep: null };
 
+const liveKey = () => st.info && st.info.open ? st.info.doc_id + '-' + st.cur : '';
+// предлагаем только на листах с настоящим текстом: ноты, макеты и рисунки читаются обрывками
+const textual = (list) => { const q = list.filter((x) => x.scan), good = q.filter((x) => /[\p{L}\d]{3}/u.test(x.text)).length; return good >= 4 && good >= .6 * q.length; };
+
 function liveBar() {
   const bar = $('#liveBar'), s = st.info && st.info.open && st.spans[st.cur];
   bar.classList.toggle('busy', live.busy);
-  bar.classList.toggle('show', live.busy || !!(s && st.tool === 'edit' && !st.editing && !ocrBusy && s.list.some((x) => x.scan)));
+  bar.classList.toggle('show', live.busy || !!(s && st.tool === 'edit' && !st.editing && !ocrBusy && live.off !== liveKey() && textual(s.list)));
+  document.body.classList.toggle('haslive', bar.classList.contains('show'));
   if (!live.busy) $('#liveText').textContent = 'Это скан. Можно собрать его заново настоящим документом';
 }
 setInterval(liveBar, 400);
@@ -21,7 +26,7 @@ async function liveRun(route, body, text) {
     closeReview(); document.body.classList.add('living');
     await applyInfo(j.info, j.focus); paintLive(); drawRulers();
     toast(j.msg);
-  } catch (e) { toast(e.message, true); }
+  } catch (e) { if (route === 'alive') live.off = liveKey(); toast(e.message, true); }
   live.busy = false; liveBar();
 }
 
@@ -51,5 +56,6 @@ function paintLive() {
   name();
 }
 
+$('#bLiveNo').onclick = () => { live.off = liveKey(); liveBar(); };
 $('#bLive').onclick = () => liveRun('alive', { page: st.cur }, 'Собираю лист заново и сверяю с фото, около 20 секунд…');
 $('#lvClose').onclick = closeLive;

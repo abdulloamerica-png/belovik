@@ -15,7 +15,7 @@ function paintScan() {
   const has = sc.list.length > 0, docOpen = !!(st.info && st.info.open);
   scan.classList.toggle('has', has);
   $('#scanState').textContent = !has ? 'Фото превращается в чистый лист'
-    : `${sc.list.length} ${photoWord(sc.list.length)}. ` + (sc.cur.conf ? 'Лист найден, углы можно поправить' : 'Лист не найден, поставьте углы сами');
+    : `${sc.list.length} ${photoWord(sc.list.length)}. ` + (sc.cur.ready ? 'Это готовая картинка, беру её целиком' : sc.cur.conf ? 'Лист найден, углы можно поправить' : 'Лист не найден, поставьте углы сами');
   $('#scNew').style.display = has && docOpen ? '' : 'none';
   $('#scDone').textContent = docOpen ? 'Добавить в документ' : 'Создать PDF';
   const strip = $('#scStrip'); strip.innerHTML = '';

@@ -11,6 +11,8 @@ CANDIDATES = [(f, b, i) for f in ("times", "arial", "calibri") for b, i in ((Fal
 
 def _ink(gray):
     """Картинка букв, обрезанная по чернилам: 0..1."""
+    if not gray.size:
+        return None
     lo, hi = float(gray.min()), float(np.percentile(gray, 90))
     a = np.clip((hi - gray.astype(np.float32)) / max(hi - lo, 1), 0, 1)
     ys, xs = np.where(a > .45)

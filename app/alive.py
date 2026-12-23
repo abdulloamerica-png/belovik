@@ -457,7 +457,7 @@ def _styles(R):
             if len(t) > 1 and len(q["words"]) > 1:
                 sc = ST.font_scores(cut((int(x0), q["box"][1], int(x1), q["box"][3])), t, sv.font_path, fam, _pen)
                 best = max(sc, key=sc.get)
-                if best != style and sc[best] > sc.get(style, -1) + .04:
+                if best != style and style in sc and sc[best] > sc[style] + .04:
                     style = best
             each.append((file(style), style))
         b = _pil(path, 200).getbbox(q["text"], anchor="ls")
@@ -556,9 +556,21 @@ def _piece(R, box, mask):
     return box, np.dstack([rgb, a * 255]).astype(np.uint8)
 
 
+def _sane(R):
+    """После выравнивания листа часть слов может оказаться за краем: их буквы взять неоткуда."""
+    H, W = R["gray"].shape
+    keep = []
+    for q in R["lines"]:
+        words = [w for w in q["words"] if w[0].strip() and min(w[2], W) - max(w[1], 0) >= 2]
+        if words and min(q["box"][3], H) - max(q["box"][1], 0) >= 4:
+            keep.append({**q, "words": words, "text": q["text"] if len(words) == len(q["words"]) else " ".join(w[0] for w in words)})
+    R["lines"] = keep
+
+
 def study(gray, color=None):
     """Медленная часть, один раз на лист: наклон, чтение, подбор шрифта."""
     R = look(gray, color)
+    _sane(R)
     R["styles"] = _styles(R)
     return R
 

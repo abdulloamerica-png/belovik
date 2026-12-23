@@ -411,10 +411,13 @@ kbd { font: 500 11.5px/1 "Golos", sans-serif; padding: 4px 7px; border-radius: 6
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
 /* живой скан */
-.livebar { position: absolute; left: calc(var(--rail) + (100% - var(--rail) - var(--gutter)) / 2); top: 40px; transform: translateX(-50%); display: none; align-items: center; gap: 12px; padding: 6px 6px 6px 16px; border-radius: 13px; background: #fff; box-shadow: var(--float); z-index: 12; white-space: nowrap; overflow: hidden; }
+.livebar { position: absolute; left: calc(var(--rail) + (100% - var(--rail) - var(--gutter)) / 2); bottom: 112px; transform: translateX(-50%); display: none; align-items: center; gap: 12px; padding: 6px 6px 6px 16px; border-radius: 13px; background: #fff; box-shadow: var(--float); z-index: 12; white-space: nowrap; overflow: hidden; }
 .livebar.show { display: flex; }
+body.haslive #toast { bottom: 172px; }
 .livebar button { height: 34px; padding: 0 14px; border-radius: 9px; background: var(--stamp); color: #fff; font-weight: 500; }
 .livebar button:hover { background: var(--stamp-d); }
+.livebar .lvno { width: 30px; padding: 0; margin-left: -6px; background: none; color: var(--ink-2, #5b6482); font-size: 20px; line-height: 1; }
+.livebar .lvno:hover { background: rgba(28,38,84,.08); }
 .livebar.busy { padding: 12px 16px 14px; }
 .livebar.busy button { display: none; }
 .livebar.busy::after { content: ''; position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--stamp); transform-origin: left; animation: livego var(--live, 24s) cubic-bezier(.2, .6, .3, 1) both; }
