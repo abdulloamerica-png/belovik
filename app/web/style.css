@@ -149,6 +149,8 @@ body.t-edit.is-editing #secMove, body.t-edit.has-sel #secMove { display: block; 
 .inl input::-webkit-inner-spin-button { display: none; }
 .inl input[type=color] { width: 32px; height: 32px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .tg { width: 30px; height: 32px; border-radius: 8px; border: 1px solid var(--line); }
+#pLetters { gap: 3px; }
+#pLetters .tg { width: 27px; font-size: 14px; }
 .tg.on { background: var(--stamp-soft); border-color: var(--stamp); color: var(--stamp); }
 .seg { display: flex; padding: 2px; border-radius: 9px; background: #EEF1F9; }
 .seg button { width: 34px; height: 28px; display: grid; place-items: center; border-radius: 7px; color: var(--muted); }

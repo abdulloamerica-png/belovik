@@ -609,9 +609,36 @@ def analyze_spacing(cs, size, sp_adv):
     return text, L, W, just
 
 
+def covered_text(page):
+    """Рамки текста, который нарисован раньше большой картинки и целиком под ней спрятан (так делают некоторые сканеры)."""
+    big = [fitz.Rect(i["bbox"]) for i in page.get_image_info() if not i.get("has-mask")]
+    big = [r for r in big if r.get_area() > .35 * page.rect.get_area()]
+    if not big:
+        return []
+    log, out, over = page.get_bboxlog(), [], []
+    for kind, box in reversed(log):
+        r = fitz.Rect(box)
+        if kind == "fill-image" and any(abs((r & b).get_area() - b.get_area()) < .02 * b.get_area() for b in big):
+            over.append(r)
+        elif over and kind.endswith("text") and any(r in b + (-2, -2, 2, 2) for b in over):
+            out.append(r)
+    return out
+
+
+def unseen(s, under):
+    """Строки не видно на странице: невидимый распознанный слой (Tr 3), полная прозрачность или спрятана под картинкой."""
+    if not s.get("char_flags", 16) & 48 or s.get("alpha", 255) == 0:
+        return True
+    b = fitz.Rect(s["bbox"])
+    c = (b.tl + b.br) / 2
+    return any(c in r for r in under)
+
+
 def page_spans(page):
+    """Видимые строки страницы. Невидимый слой под сканом не показываем: его правка ничего не меняет на экране."""
     out = []
     raw = page.get_text("rawdict", flags=TEXT_FLAGS)
+    under = covered_text(page)
     R = page.rotation_matrix
     for b in raw["blocks"]:
         if b.get("type") != 0:
@@ -626,7 +653,7 @@ def page_spans(page):
                     i += 1
                 while j > i and chars[j - 1]["c"].isspace():
                     j -= 1
-                if i >= j:
+                if i >= j or unseen(s, under):
                     continue
                 cs = chars[i:j]
                 fname = clean_font_name(s["font"])
@@ -847,7 +874,7 @@ def line_width(text, font, size, L=0.0, Wj=0.0):
     return w + L * max(len(text) - 1, 0) + Wj * text.count(" ")
 
 
-def write_line(page, x, oy, text, family, bold, italic, size, color, L=0.0, Wj=0.0, hscale=1.0):
+def write_line(page, x, oy, text, family, bold, italic, size, color, L=0.0, Wj=0.0, hscale=1.0, unseen=False):
     """Пишет строку в файл ОДНОЙ командой (как профессиональные программы):
     точка начала x и базовая линия oy в экранных координатах, разрядка L (Tc),
     добавка к пробелам Wj (сдвиги в TJ), сжатие по ширине hscale (Tz). Учитывает поворот страницы."""
@@ -871,6 +898,8 @@ def write_line(page, x, oy, text, family, bold, italic, size, color, L=0.0, Wj=0
     ca, sa = round(math.cos(a), 6), round(math.sin(a), 6)
     r, g, b = hex_to_rgb(color)
     ops = ["q", "BT", "/%s %.3f Tf" % (alias, size), "%.4f %.4f %.4f rg" % (r, g, b)]
+    if unseen:
+        ops.append("3 Tr")                                     # невидимый слой для поиска
     if L:
         ops.append("%.4f Tc" % L)
     if abs(hscale - 1) > 0.001:
@@ -1019,8 +1048,7 @@ def system_font_for(sp):
     return pick
 
 
-HIDDEN = ("Это скан, а под ним невидимый распознанный текст. Если его исправить, на экране и на печати ничего не изменится. "
-          "Используйте «Стереть» с галочкой «вписать новый текст».")
+HIDDEN = "Этого текста не видно на странице, поэтому править его нет смысла."
 
 
 def surgical(n, sp, new, align="left", room=None):
@@ -1467,7 +1495,8 @@ def search_doc(q, limit=600):
             found.sort(key=lambda r: (round(r.y0), r.x0))
             low = q.lower()
             scan = [fitz.Rect(ln["bbox"]) for ln in scan_spans(page) if low in ln["text"].lower()]
-            for rr in [r * R for r in found] + scan:
+            real = [r * R for r in found]                    # невидимый слой повторяет строки скана: одно место показываем один раз
+            for rr in [r for r in real if not any((r.tl + r.br) / 2 in b + (-2, -2, 2, 2) for b in scan)] + scan:
                 hits.append({"page": n, "bbox": [round(v, 2) for v in rr]})
                 if len(hits) >= limit:
                     return hits
@@ -1475,13 +1504,14 @@ def search_doc(q, limit=600):
 
 
 # ----------------------------------------------------- текст на сканах ----
-def scan_page(page):
-    """Страница-картинка без настоящего текста: её можно прочитать."""
-    if len(page_chars(page)) >= 12:
-        return False
+def scan_page(page, seen=None):
+    """Страница-картинка: её можно прочитать. Немного настоящего текста не мешает: это прежние правки или номер страницы."""
     R = page.rotation_matrix
-    area = sum(abs((fitz.Rect(i["bbox"]) * R & page.rect).get_area()) for i in page.get_image_info())
-    return area > .35 * page.rect.get_area()
+    areas = [abs((fitz.Rect(i["bbox"]) * R & page.rect).get_area()) / page.rect.get_area() for i in page.get_image_info()]
+    if sum(areas) <= .35:
+        return False
+    n = sum(len(q["text"]) for q in (page_spans(page) if seen is None else seen))
+    return n < 12 or (max(areas) > .75 and n < 600)
 
 
 def _gray(page, k, clip=None):
@@ -1506,7 +1536,7 @@ def read_scan(n):
                 return {"lines": len(scan_spans(page))}
             k = min(OCR.DPI / 72, 3508 / max(page.rect.width, page.rect.height))
             png = page.get_pixmap(matrix=fitz.Matrix(k, k), alpha=False, colorspace=fitz.csGRAY).tobytes("png")
-            thumb = _gray(page, 1)
+            thumb = _gray(page, CUT)
         r = subprocess.run([sys.executable, os.path.join(APP_DIR, "ocr.py")], input=png, capture_output=True,
                            timeout=180, creationflags=NO_WINDOW, env={**os.environ, "OMP_THREAD_LIMIT": "4"})
         if b"@@" not in r.stdout:
@@ -1514,18 +1544,25 @@ def read_scan(n):
         lines = json.loads(r.stdout.rsplit(b"@@", 1)[1].decode("utf-8"))
         for ln in lines:
             ln["box"] = [round(v / k, 2) for v in ln["box"]]
-            ln["stop"] = round(ln["stop"] / k, 2) if ln.get("stop") else None
+            for side in ("stop", "start"):
+                ln[side] = round(ln[side] / k, 2) if ln.get(side) else None
             ln["words"] = [[w, round(a / k, 2), round(b / k, 2)] for w, a, b in ln["words"]]
             ln["cut"] = thumb[_cut(ln["box"])].copy()
         with LOCK:
             if S.doc_id != doc_id:
                 return {"lines": 0}
             S.ocr[xref] = {"lines": lines}
+            if lines:
+                usual_fonts(S.doc[n])
             return {"lines": len(scan_spans(S.doc[n]))}
 
 
+CUT = 2                       # во сколько раз крупнее сравниваем строку «была и есть»: при 1 правка в шрифте 5,5 пт терялась
+
+
 def _cut(b):
-    return slice(max(0, int(b[1])), int(b[3]) + 1), slice(max(0, int(b[0])), int(b[2]) + 1)
+    x0, y0, x1, y1 = (int(v * CUT) for v in b)
+    return slice(max(0, y0), y1 + 1), slice(max(0, x0), x1 + 1)
 
 
 def scan_spans(page, native=()):
@@ -1534,7 +1571,7 @@ def scan_spans(page, native=()):
     o = S.ocr.get(page.xref)
     if not o:
         return []
-    now = _gray(page, 1)
+    now = _gray(page, CUT)
     out = []
     for i, ln in enumerate(o["lines"]):
         x0, y0, x1, y1 = ln["box"]
@@ -1542,13 +1579,21 @@ def scan_spans(page, native=()):
         if cut.shape != ln["cut"].shape or np.abs(cut.astype(np.int16) - ln["cut"]).max(initial=0) > 60:
             continue
         r = fitz.Rect(ln["box"])
-        if not ln.get("edited") and any((r & fitz.Rect(q["bbox"])).get_area() > .3 * r.get_area() for q in native if q["text"].strip()):
-            continue
+        if not ln.get("edited") and sum((r & fitz.Rect(q["bbox"])).get_area() for q in native if q["text"].strip()) > .8 * r.get_area():
+            continue                                            # строка целиком настоящий текст: его правим родным шрифтом
         size = round(max(4, (y1 - y0) * 1.12), 1)
         out.append({"id": 100000 + i, "text": ln["text"], "bbox": ln["box"], "origin": [x0, round(y1 - .2 * (y1 - y0), 2)],
                     "L": 0, "W": 0, "just": False, "size": size, "font": "", "family": "times", "bold": False, "italic": False,
                     "color": "#000000", "asc": .9, "editable": True, "scan": True, "line": i, "edited": bool(ln.get("edited"))})
     return out
+
+
+def seen_spans(page):
+    """Всё, что можно править на странице: настоящий текст и строки скана, без повторов. (текст, строки скана)"""
+    spans = page_spans(page)
+    scan = scan_spans(page, spans)
+    own = [fitz.Rect(q["bbox"]) + (-1, -1, 1, 1) for q in scan]   # слово, вписанное в строку скана, правится вместе со строкой
+    return [q for q in spans if not any((r & fitz.Rect(q["bbox"])).get_area() > .5 * fitz.Rect(q["bbox"]).get_area() for r in own)], scan
 
 
 def scan_line(n, i):
@@ -1559,16 +1604,49 @@ def scan_line(n, i):
     return page, o["lines"][i]
 
 
-def core_ink(page, r, bg):
-    """Цвет самой середины букв: по краям скан размыт, и среднее получалось бледным."""
+def paper_and_ink(page, r):
+    """Цвет бумаги и цвет букв строки скана. Меряем внутри самой строки: по кромке у мелкого шрифта идут линии таблицы и соседи."""
+    import cv2
     import numpy as np
-    px = page.get_pixmap(clip=fitz.Rect(r) & page.rect, dpi=200, alpha=False)
-    a = np.frombuffer(px.samples, np.uint8).reshape(-1, px.n)[:, :3].astype(np.float32)
-    d = np.abs(a - np.array(bg, np.float32) * 255).sum(axis=1)
-    if d.max(initial=0) < 90:
-        return "#000000"
-    c = np.median(a[d >= np.percentile(d[d > .5 * d.max()], 60)], axis=0)
-    return "#%02x%02x%02x" % tuple(int(v) for v in c)
+    px = page.get_pixmap(clip=fitz.Rect(r) & page.rect, dpi=300, alpha=False)
+    a = np.frombuffer(px.samples, np.uint8).reshape(-1, px.n)[:, :3]
+    g = a.astype(np.float32).mean(axis=1)
+    if len(g) < 20 or g.max() - g.min() < 40:
+        return (1, 1, 1), "#000000"
+    t, _ = cv2.threshold(g.astype(np.uint8).reshape(-1, 1), 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    light, dark = g > t, g <= t
+    paper = light if light.sum() >= dark.sum() else dark          # букв всегда меньше, чем бумаги (в шапке бывает белым по тёмному)
+    p = a[paper]
+    d = np.abs(p.astype(np.float32) - np.median(p, axis=0)).sum(axis=1)
+    bg = np.median(p[d <= np.percentile(d, 70)], axis=0)
+    far = np.abs(a[~paper].astype(np.float32) - bg).sum(axis=1)   # самая середина букв: по краям скан размыт, и среднее бледное
+    ink = np.median(a[~paper][far >= np.percentile(far, 60)], axis=0)
+    return tuple(round(float(v) / 255, 4) for v in bg), "#%02x%02x%02x" % tuple(int(v) for v in ink)
+
+
+def cell_align(ln):
+    """К какому краю ячейки прижата строка: туда и держим новый текст. Без ячейки: числа вправо, остальное влево."""
+    num = "right" if re.fullmatch(r"[\d\s.,%-]+", ln["text"]) else "left"
+    if not ln.get("start") or not ln.get("stop"):
+        return num
+    a, b, h = ln["box"][0] - ln["start"], ln["stop"] - ln["box"][2], ln["box"][3] - ln["box"][1]
+    if a > 1.5 * h and abs(a - b) < .15 * (a + b):
+        return "center"
+    return "left" if a < .7 * b else "right" if b < .7 * a else num
+
+
+def usual_fonts(page):
+    """Какими шрифтами набран лист: смотрим несколько длинных строк, один раз на страницу. {шрифт: доля}"""
+    import scantext as ST
+    o = S.ocr[page.xref]
+    if "fonts" not in o:
+        o["fonts"] = {}
+        some = sorted((q for q in o["lines"] if not q.get("edited")), key=lambda q: -min(len(q["text"]), 40))[:32:4]
+        for q in some:
+            sc = ST.font_scores(_gray(page, 300 / 72, clip=fitz.Rect(q["box"]) + (-.5, -.5, .5, .5)), q["text"], font_path)
+            k = max(sc, key=sc.get)
+            o["fonts"][k] = o["fonts"].get(k, 0) + 1 / len(some)
+    return o["fonts"]
 
 
 def scan_style(n, i):
@@ -1579,14 +1657,18 @@ def scan_style(n, i):
         r = fitz.Rect(ln["box"])
         if "style" not in ln:
             g = _gray(page, 300 / 72, clip=r + (-.5, -.5, .5, .5))
-            fam, bold, ital = ST.match_font(g, ln["text"], font_path)
+            fam, bold, ital = ST.match_font(g, ln["text"], font_path, usual_fonts(page))
             fam, path, _ = pick_font(fam, bold, ital, ln["text"])
             left, iw, up, down = measure_ink(path, ln["text"])
             k = r.height / max(up + down, 1e-3)
-            bg = background_color(page, r)
+            bg, ink = paper_and_ink(page, r)
+            c, grey = [int(ink[q:q + 2], 16) for q in (1, 3, 5)], 255 * sum(bg) / 3
+            if sum(c) / 3 < grey - 40:                             # белые буквы на тёмном не трогаем
+                q = ST.even_ink(g, path, ln["text"], grey, sum(c) / 3) / max(sum(c) / 3, 1)
+                ink = "#%02x%02x%02x" % tuple(int(v * q) for v in c)
             ln["style"] = {"family": fam, "bold": bold, "italic": ital, "size": round(100 * k, 2), "base": round(r.y1 - down * k, 2),
-                           "hscale": round(max(.7, min(1.35, r.width / max(iw * k, 1e-3))), 3), "color": core_ink(page, r, bg), "bg": bg}
-        return {x: v for x, v in ln["style"].items() if x != "bg"}
+                           "hscale": round(max(.7, min(1.35, r.width / max(iw * k, 1e-3))), 3), "color": ink, "bg": bg}
+        return {**{x: v for x, v in ln["style"].items() if x != "bg"}, "align": cell_align(ln)}
 
 
 def edit_scan(req):
@@ -1616,19 +1698,24 @@ def edit_scan(req):
         fam, path, font = pick_font(stl["family"], stl["bold"], stl["italic"], mid or "x")
         size, hs = stl["size"], stl["hscale"] if same_style else 1.0
 
+        def ink(t):
+            """Отступ слева и ширина самих чернил: по ним слово встаёт точно на место прежнего."""
+            q = measure_ink(path, t)
+            return q[0] * size / 100 * hs, q[1] * size / 100 * hs
+
         def width(t):
-            return font.text_length(t, fontsize=size) * hs
+            return ink(t)[1]
 
         gaps = [q[1] - p[2] for p, q in zip(words, words[1:])]
-        space = sorted(gaps)[len(gaps) // 2] if gaps else width(" ")
+        space = sorted(gaps)[len(gaps) // 2] if gaps else .25 * size
         space = min(max(space, .15 * size), .6 * size)
         nw, k0 = len(words), len(words) - b
         fx0 = x0 if not a else (words[a][1] if a < k0 else words[a - 1][2] + space)
         ex1 = x1 if not b else (words[k0 - 1][2] if a < k0 else words[k0][1])
-        align = req.get("align") or ("right" if re.fullmatch(r"[\d\s.,%-]+", ln["text"]) else "left")
+        align = req.get("align") or cell_align(ln)
         w = width(mid) if mid else 0
         note = ""
-        left_stop = max([14] + [q[2] for q in lines + [q["bbox"] for q in spans] if q[2] < x0 + 1 and q[1] < y1 and q[3] > y0]) + 2.5
+        left_stop = max([14, (ln.get("start") or 0) - .5] + [q[2] for q in lines + [q["bbox"] for q in spans] if q[2] < x0 + 1 and q[1] < y1 and q[3] > y0]) + 2.5
         room = (stop - fx0) if not b else stop - fx0 - space - (x1 - words[k0][1])
         if not a and not b and align != "left":
             room = (x1 - left_stop) if align == "right" else 2 * min(stop - (x0 + x1) / 2, (x0 + x1) / 2 - left_stop)
@@ -1639,6 +1726,7 @@ def edit_scan(req):
         if not a and not b and align != "left":
             x = x1 - w if align == "right" else (x0 + x1 - w) / 2
         backup, tail, dx = S.doc.tobytes(), None, 0.0
+        layer = len(page_chars(page)) > sum(len(q["chars"]) for q in page_spans(page))      # под сканом есть невидимый текст
         if b:                                                   # слова справа переезжают своими же точками
             tail = fitz.Rect(words[k0][1] - .25 * space, y0 - .5, x1 + .8, y1 + .5) & page.rect
             dx = (fx0 + (w + space if mid else 0)) - words[k0][1]
@@ -1652,28 +1740,39 @@ def edit_scan(req):
                 r = fitz.Rect(fx0 - .6, y0 - .5, ex1 + .8, y1 + .5) & page.rect
                 page.add_redact_annot(r * page.derotation_matrix, fill=stl["bg"], cross_out=False)
                 page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_PIXELS, graphics=fitz.PDF_REDACT_LINE_ART_NONE,
+                                      text=fitz.PDF_REDACT_TEXT_NONE)
+                # буквы (прежняя правка, невидимый слой) убираем узкой полосой по середине строки: у мелкого шрифта
+                # рамки соседних строк заходят друг на друга, и широкая полоса стёрла бы соседей
+                m, q = (y0 + y1) / 2, .12 * (y1 - y0)
+                page = S.doc[n]
+                page.add_redact_annot(fitz.Rect(r.x0 + .3, m - q, r.x1 - .3, m + q) * page.derotation_matrix, fill=False, cross_out=False)
+                page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE,
                                       text=fitz.PDF_REDACT_TEXT_REMOVE)
             if tail:
                 page = S.doc[n]
                 page.insert_image((tail + (dx, 0, dx, 0)) * page.derotation_matrix, stream=tail_png, rotate=IMAGE_ROTATE(page.rotation))
+                if layer:                                       # переехавшие слова по-прежнему находятся поиском
+                    write_line(S.doc[n], words[k0][1] + dx, stl["base"], " ".join(w[0] for w in words[k0:]), fam, stl["bold"], stl["italic"], size, "#000000", hscale=hs, unseen=True)
             if mid:
-                write_line(S.doc[n], x, stl["base"], mid, fam, stl["bold"], stl["italic"], size, stl["color"], hscale=hs)
+                write_line(S.doc[n], x - ink(mid)[0], stl["base"], mid, fam, stl["bold"], stl["italic"], size, stl["color"], hscale=hs)
         except Exception:
             reopen(backup)
             raise
         push_undo(backup)
         S.pv[n] += 1
         if new:                                                 # поправленную строку можно править снова
-            put, cx = [], x
+            put, cx = [], x - (ink(mid)[0] if mid else 0)
             for t in mid.split():
-                put.append([t, round(cx, 2), round(cx + width(t), 2)])
-                cx += width(t + " ")
+                p, w1 = ink(t)
+                put.append([t, round(cx + p, 2), round(cx + p + w1, 2)])
+                cx += font.text_length(t + " ", fontsize=size) * hs
             ws = words[:a] + put + [[t, round(p + dx, 2), round(q + dx, 2)] for t, p, q in (words[k0:] if b else [])]
             up = max(0, stl["base"] - y0)
             box = [min(q[1] for q in ws), min(y0, stl["base"] - max(up, .74 * size)), max(q[2] for q in ws), max(y1, stl["base"] + .22 * size)]
+            box = [round(v, 2) for v in box]                    # сначала округлить: иначе вырезка и рамка расходились на точку и строка пропадала
             page = S.doc[n]
-            S.ocr[page.xref]["lines"].append({"text": new, "words": ws, "box": [round(v, 2) for v in box], "stop": ln.get("stop"), "edited": True,
-                                              "style": {**stl, "hscale": hs}, "cut": _gray(page, 1)[_cut(box)].copy()})
+            S.ocr[page.xref]["lines"].append({"text": new, "words": ws, "box": box, "stop": ln.get("stop"), "start": ln.get("start"), "edited": True,
+                                              "style": {**stl, "hscale": hs}, "cut": _gray(page, CUT)[_cut(box)].copy()})
         return {"info": info(), "msg": ("Готово. Строка на скане исправлена." if new else "Готово. Строка стёрта.") + note}
 
 
@@ -1744,16 +1843,23 @@ def delete_image(req):
 
 
 def background_color(page, r):
-    """Цвет фона вокруг области: берём пиксели по краю чуть большего прямоугольника (медиана)."""
+    """Цвет фона вокруг области: самый частый цвет в полоске по краю (линии таблицы и соседние буквы не мешают)."""
     try:
+        import numpy as np
+        k = 2
         outer = (fitz.Rect(r) + (-3, -3, 3, 3)) & page.rect
-        pix = page.get_pixmap(clip=outer, dpi=72, alpha=False)
-        w, h = pix.width, pix.height
-        if w < 2 or h < 2:
+        pix = page.get_pixmap(clip=outer, matrix=fitz.Matrix(k, k), alpha=False)
+        a = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width, pix.n)[:, :, :3].astype(np.int32)
+        if min(a.shape[:2]) < 3:
             return (1, 1, 1)
-        pts = [pix.pixel(x, y) for x in range(w) for y in (0, h - 1)] + [pix.pixel(x, y) for y in range(h) for x in (0, w - 1)]
-        med = [sorted(p[i] for p in pts)[len(pts) // 2] / 255 for i in range(3)]
-        return tuple(round(v, 4) for v in med)
+        ring = np.ones(a.shape[:2], bool)
+        w = 2 * k
+        ring[w:-w or None, w:-w or None] = False
+        p = a[ring]
+        q = (p // 24) @ np.array([1, 16, 256])
+        top = p[q == np.bincount(q).argmax()].mean(axis=0)
+        med = np.median(p[np.abs(p - top).max(axis=1) <= 20], axis=0)
+        return tuple(round(float(v) / 255, 4) for v in med)
     except Exception:  # noqa: BLE001
         return (1, 1, 1)
 
@@ -2064,9 +2170,8 @@ def review():
             return page_spans(p) + [{"text": ln["text"], "bbox": ln["box"]} for ln in first.get(p.xref, [])]
 
         def new(p, n):
-            scan = scan_spans(p)
-            mine = [fitz.Rect(q["bbox"]) + (-1, -1, 1, 1) for q in scan if q["edited"]]
-            return [q for q in page_spans(p) if not any(fitz.Rect(q["bbox"]).tl in r for r in mine)] + scan
+            spans, scan = seen_spans(p)
+            return spans + scan
 
         ch = CH.changes(o, d, old, new)
         ok, bad = [], []
@@ -2242,12 +2347,9 @@ class Handler(BaseHTTPRequestHandler):
             if route == "spans":
                 with LOCK:
                     page = need_doc()[int(q["n"])]
-                    spans = page_spans(page)
-                    scan = scan_spans(page, spans)
-                    mine = [fitz.Rect(q["bbox"]) + (-1, -1, 1, 1) for q in scan if q["edited"]]
-                    spans = [q for q in spans if not any(fitz.Rect(q["bbox"]).tl in r and q["bbox"][2] < r.x1 + 2 for r in mine)]
+                    spans, scan = seen_spans(page)
                     return self.send(200, {"spans": [public_span(s) for s in spans] + scan,
-                                           "scan": page.xref not in S.ocr and sum(len(q["text"]) for q in spans) < 12 and scan_page(page)})
+                                           "scan": page.xref not in S.ocr and scan_page(page, spans)})
             if route == "ocr":
                 return self.send(200, read_scan(int(q["n"])))
             if route == "review":

@@ -148,7 +148,8 @@ async function finishScan(asNew) {
     const j = await api('scan_finish', { ids: sc.list.map((s) => s.id), to, page: st.cur, force: true });
     sc.list = []; sc.cur = null; closeScan();
     await applyInfo(j.info, j.focus);
-    toast(j.msg);
+    await setTool('edit');                       // дальше работаем в документе: текст листа читается сам
+    toast(`${j.msg} Читаю текст, через несколько секунд его можно править.`);
   });
 }
 

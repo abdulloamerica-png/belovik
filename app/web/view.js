@@ -43,6 +43,16 @@ function tipOf(el) {
   if (el.title) { el.dataset.tip = el.title; if (!el.textContent.trim() && !el.getAttribute('aria-label')) el.setAttribute('aria-label', el.title); el.removeAttribute('title'); }
   return el.dataset.tip;
 }
+/* Навели на строку: какой это шрифт и размер. На скане размер подбирается по точкам, один раз на строку. */
+async function sizeTip(el) {
+  const sp = el._sp, n = st.pageEls.findIndex((p) => p.contains(el));
+  try { await scanStyled(n, sp); } catch { return; }
+  if (tip.el !== el || !el.isConnected || st.editing || document.body.classList.contains('moving')) return;
+  const f = st.fonts.find((x) => x.id === sp.family), num = (v) => String(Math.round(v * 10) / 10).replace('.', ',');
+  measureCtx.font = cssFont(sp, 20); const mm = measureCtx.measureText('0').actualBoundingBoxAscent / 20 * 25.4 / 72;
+  el.dataset.tip = `${sp.scan ? (f ? f.name : '') : sp.font || (f ? f.name : '')}${sp.bold ? ', жирный' : ''}${sp.italic ? ', курсив' : ''}, размер ${num(sp.size)}, высота цифр ${num(mm)} мм`;
+  showTip(el);
+}
 function showTip(el) {
   const text = tipOf(el), box = $('#tip'); if (!text || !el.isConnected) return;
   const m = text.match(/^(.*?)\s*\(((?:Ctrl|Shift|Esc|Enter|[A-Z]$)[^)]*|[A-Z])\)$/);
@@ -57,11 +67,14 @@ function showTip(el) {
 }
 function hideTip() { clearTimeout(tip.t); if (tip.el) tip.warm = Date.now(); tip.el = null; $('#tip').classList.remove('show'); }
 document.addEventListener('pointerover', (e) => {
-  const el = e.target.closest && e.target.closest('[title], [data-tip]');
+  const line = st.tool === 'edit' && !st.editing && !st.adding && !e.buttons && e.target.closest && e.target.closest('.span:not(.ro)');
+  const el = line || (e.target.closest && e.target.closest('[title], [data-tip]'));
   if (el === tip.el) return;
   hideTip();
   if (!el || e.pointerType === 'touch') return;
-  tipOf(el); tip.el = el;
+  tip.el = el;
+  if (line) { tip.t = setTimeout(() => sizeTip(el), Date.now() - tip.warm < 400 ? 60 : 180); return; }
+  tipOf(el);
   tip.t = setTimeout(() => showTip(el), Date.now() - tip.warm < 400 ? 60 : 450);
 });
 document.addEventListener('pointerdown', hideTip, true);

@@ -246,18 +246,21 @@ function cssFont(p, k) { return `${p.italic ? 'italic ' : ''}${p.bold ? '700 ' :
 
 function looksNumeric(t) { return /\d/.test(t) && /^[\s\d.,:\-+−–%()₽$€№/]+$/.test(t); }
 
+async function scanStyled(n, sp) {              // шрифт, размер и цвет строки скана подбираются по точкам, один раз
+  if (sp.scan && !sp.styled) { const q = await api(`scan_style?n=${n}&line=${sp.line}`); Object.assign(sp, q, { origin: [sp.bbox[0], q.base], styled: true }); }
+}
+
 async function startEdit(n, sp) {
+  hideTip();
   if (st.editing) {
     if (st.editing.sp === sp) return;
     const ok = await commitEdit();
     if (!ok) return;
   }
-  if (sp.scan && !sp.styled) {                  // шрифт, размер и цвет подбираются по точкам скана
-    try { const q = await api(`scan_style?n=${n}&line=${sp.line}`); Object.assign(sp, q, { origin: [sp.bbox[0], q.base], styled: true }); } catch (e) { toast(e.message, true); return; }
-  }
+  try { await scanStyled(n, sp); } catch (e) { toast(e.message, true); return; }
   const p = {
     family: sp.family, size: sp.size, bold: sp.bold, italic: sp.italic, color: sp.color,
-    align: looksNumeric(sp.text) ? 'right' : 'left', fit: $('#pFit').checked,
+    align: sp.align || (looksNumeric(sp.text) ? 'right' : 'left'), fit: $('#pFit').checked,
   };
   setProps(p);
   const inp = document.createElement('input');
@@ -485,7 +488,8 @@ function onLayerDown(e, n) {
     if (st.editing) { commitEdit(); return; }
     clearSel();
     const sp = st.spans[n];
-    if (sp && !sp.list.length && !sp.scan && !ocrBusy) {
+    if (st.pageEls[n].classList.contains('reading') || (sp && sp.scan && ocrBusy)) toast('Ещё читаю текст на этом листе. Через несколько секунд строки можно будет править.');
+    else if (sp && !sp.list.length && !sp.scan && !ocrBusy) {
       toast('На этой странице текст не нашёлся. Заменить надпись можно так: «Стереть», включите «вписать новый текст» и обведите надпись.', false);
     }
     return;
@@ -516,6 +520,15 @@ function propsChanged(p) {
   setProps(p); styleEditor(); styleAdder();
   const f = st.editing ? st.editing.inp : st.adding ? st.adding.ta : null;
   if (f) f.focus();
+}
+
+/* Буквы, которых нет на русской клавиатуре. С Shift большая; в слове из больших букв тоже большая. */
+function typeLetter(ch, big) {
+  const f = st.editing ? st.editing.inp : st.adding ? st.adding.ta : null; if (!f) return;
+  const a = f.selectionStart, w = (f.value.slice(0, a).match(/\p{L}+$/u) || [''])[0];
+  const caps = w.length > 1 && w === w.toUpperCase();
+  f.setRangeText(big || caps ? ch.toUpperCase() : ch, a, f.selectionEnd, 'end');
+  f.dispatchEvent(new Event('input')); f.focus();
 }
 
 /* ------------------------------------------------------ инструменты ---- */
@@ -887,6 +900,7 @@ function bind() {
   document.querySelectorAll('#expMenu button[data-k]').forEach((b) => { b.onclick = () => exportDoc(b.dataset.k); });
   document.addEventListener('click', () => $('#expMenu').classList.remove('show'));
   $('#bDelImg').onclick = deleteImg;
+  for (const b of document.querySelectorAll('#pLetters button')) { b.onpointerdown = (e) => e.preventDefault(); b.onclick = (e) => typeLetter(b.textContent, e.shiftKey); }
   $('#eWrite').onchange = (e) => document.body.classList.toggle('e-write', e.target.checked);
   $('#bPrint').onclick = printDoc;
   $('#bFind').onclick = openFind;

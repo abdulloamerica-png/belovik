@@ -13,7 +13,7 @@ import pymupdf
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TESSDATA = os.path.join(HERE, "tessdata")
-LANGS = "rus+tgk"
+LANGS = "tgk+rus+eng"          # порядок важен: с русским впереди таджикские қ, ҳ, ӣ читались как к, х, й
 DPI = 300
 MM = DPI / 25.4
 
@@ -160,10 +160,55 @@ def _junk(t):
     return not a or (len(a) > 6 and len(set(a)) < .3 * min(len(a), 24) and not any(c.isdigit() for c in a))
 
 
+_CYR, _LAT = "АВЕКМНОРСТХаеорсухІіЅѕЈј", "ABEKMHOPCTXaeopcyxIiSsJj"
+_TO_LAT, _TO_CYR = str.maketrans(_CYR, _LAT), str.maketrans(_LAT[:18], _CYR[:18])
+
+
+def _own(w, same):
+    """Чьи буквы в слове: «к» кириллица, «л» латиница, пусто, если все буквы похожи (А15, ТСО)."""
+    a = [c for c in w if c.isalpha() and c not in same]
+    cyr = sum("\u0400" <= c <= "\u04ff" for c in a)
+    return "" if not a or 2 * cyr == len(a) else ("к" if 2 * cyr > len(a) else "л")
+
+
+def _alphabet(t):
+    """В одном слове не бывает русских и английских букв сразу: похожие (А и A, С и C) приводим к алфавиту слова или строки."""
+    words = t.split(" ")
+    own = [_own(w, _CYR + _LAT) for w in words]
+    line = set(own) - {""}
+    line = line.pop() if len(line) == 1 else ""
+    out = []
+    for w, o in zip(words, own):
+        o = o or line
+        if o == "л":
+            w = w.translate(_TO_LAT)
+        elif o == "к":
+            w = w.translate(_TO_CYR)
+            w = "аз" if w in ("а3", "aз") else re.sub(r"^r([.,]?)$", r"г\1", w)
+        out.append(w)
+    return re.sub(r"(?<!\w)[0OО]{3}[PР][1IІl|]0(?=\d{9,12}(?!\d))", "000PI0", " ".join(out))      # номер банковской проводки
+
+
 def _tidy(t):
     t = re.sub(r"(?<!\w)(?:Мо|Ме|М°|Nо|No|Ne|№о)\s?(?=\d)", "№ ", t)
     t = re.sub(r"№(?=[\w])", "№ ", t)
-    return " ".join(t.split())
+    return _alphabet(" ".join(t.split()))
+
+
+def _snap(words, b, text):
+    """Границы слов по самим чернилам: движок отдаёт их с ошибкой в несколько точек, и промежутки после правки плыли."""
+    cols = np.where(text[b[1]:b[3], b[0]:b[2]].any(axis=0))[0]
+    if not len(cols) or not words:
+        return words
+    cols = cols + b[0]
+    holes = [(int(p) + 1, int(q)) for p, q in zip(cols, cols[1:]) if q - p > 1]
+    words[0][1], words[-1][2] = float(cols[0]), float(cols[-1] + 1)
+    for w, u in zip(words, words[1:]):
+        lo, hi = (w[1] + w[2]) / 2, (u[1] + u[2]) / 2
+        near = [h for h in holes if h[1] > lo and h[0] < hi]
+        if near:
+            w[2], u[1] = map(float, max(near, key=lambda h: h[1] - h[0] - .2 * abs((h[0] + h[1]) / 2 - (w[2] + u[1]) / 2)))
+    return words
 
 
 def read(gray):
@@ -207,8 +252,13 @@ def read(gray):
             ws.sort(key=lambda w: w[0][1])
             t = _tidy(" ".join("".join(c[0] for c in w) for w in ws))
             if not _junk(t):
-                right = np.where(v[(b[1] + b[3]) // 2, b[2] + 2:])[0]
-                out.append({"text": t, "box": b, "stop": int(b[2] + 2 + right[0]) if len(right) else None, "words": [("".join(c[0] for c in w), w[0][1] - pad + b[0], w[-1][3] - pad + b[0]) for w in ws]})
+                wall = v[(b[1] + b[3]) // 2]                      # линии таблицы слева и справа от строки
+                right, left = np.where(wall[b[2] + 2:])[0], np.where(wall[:max(0, b[0] - 1)])[0]
+                put = _snap([["".join(c[0] for c in w), w[0][1] - pad + b[0], w[-1][3] - pad + b[0]] for w in ws], b, text)
+                if len(put) == len(t.split()):
+                    put = [[q, x0, x1] for q, (_, x0, x1) in zip(t.split(), put)]
+                out.append({"text": t, "box": b, "stop": int(b[2] + 2 + right[0]) if len(right) else None,
+                            "start": int(left[-1]) + 1 if len(left) else None, "words": put})
     out.sort(key=lambda r: (round((r["box"][1] + r["box"][3]) / 2 / (3 * MM)), r["box"][0]))
     return out
 
@@ -217,8 +267,11 @@ def main():
     """Отдельный процесс: картинка на входе, строки в JSON на выходе. Окно программы при этом не ждёт."""
     import json
     import sys
+    global TESSDATA
+    os.chdir(TESSDATA)          # Tesseract не открывает словари, если в пути русские буквы (C:\\Users\\Умед): даём ему короткий путь «здесь»
+    TESSDATA = "."
     g = cv2.imdecode(np.frombuffer(sys.stdin.buffer.read(), np.uint8), cv2.IMREAD_GRAYSCALE)
-    res = [{"text": r["text"], "box": [int(v) for v in r["box"]], "stop": r["stop"],
+    res = [{"text": r["text"], "box": [int(v) for v in r["box"]], "stop": r["stop"], "start": r["start"],
             "words": [[w, round(float(a), 1), round(float(b), 1)] for w, a, b in r["words"]]} for r in read(g)]
     sys.stdout.buffer.write(b"\n@@" + json.dumps(res, ensure_ascii=False).encode("utf-8"))
 
