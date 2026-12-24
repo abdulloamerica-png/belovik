@@ -1,0 +1,7 @@
+Беловик: AGPL-3.0. Исходный код: https://github.com/abdulloamerica-png/belovik (код этой страницы лежит рядом с ней: main.js, worker.js, app/*.py)
+PyMuPDF, MuPDF: AGPL-3.0, Artifex Software. https://github.com/pymupdf/PyMuPDF
+Pyodide: MPL-2.0. https://github.com/pyodide/pyodide
+Python: PSF License. NumPy: BSD-3-Clause. Pillow: MIT-CMU. OpenCV: Apache-2.0. fontTools: MIT.
+Tesseract, Tesseract.js, языковые данные: Apache-2.0. https://github.com/naptha/tesseract.js
+Шрифты: Golos Text, Liberation Sans, Liberation Serif, Carlito: SIL Open Font License 1.1.
+Файлы Liberation и Carlito лежат под именами arial, times, calibri, потому что программа ищет шрифты по этим именам. Сами шрифты не изменены.
