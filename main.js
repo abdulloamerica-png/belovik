@@ -27,7 +27,7 @@ draw();
 // ---------- движок в отдельном потоке ----------
 let w, seq = 0, wait = new Map(), box = null, reader = null;
 function start() {
-  w = new Worker('worker.js', { type: 'module' });
+  w = new Worker('worker.js?v=2', { type: 'module' });
   w.onmessage = ({ data }) => {
     if (data.note) return void (box && ($('.go span', box).dataset.t = data.note));
     if (data.mem) { log.mem = Math.max(log.mem || 0, data.mem); }
@@ -49,7 +49,10 @@ async function read(png) {
 }
 async function run(cmd, args = []) {
   let r = await ask(cmd, args), spent = 0;
+  const seen = new Set();
   while (r.ask) {                                   // Python просит прочитать картинку
+    if (seen.has(r.key)) throw new Error('чтение листа пошло по кругу');
+    seen.add(r.key);
     const t = performance.now();
     const pdf = await read(r.ask);
     spent += (performance.now() - t) / 1000;
@@ -66,6 +69,7 @@ async function job(id, key, text, fn) {
   box = s; go.hidden = false; res.hidden = true; lab.dataset.t = text; busy(true);
   const tick = () => { lab.textContent = `${lab.dataset.t}, ${Math.round((performance.now() - t) / 1000)} с`; };
   tick(); const h = setInterval(tick, 500);
+  if (key !== 'share') { made = null; $('#b4').textContent = 'Подготовить PDF'; $('#s4 .pic').hidden = $('#s4 .res').hidden = true; }   // лист сменился: прежний файл больше не отправляем
   log.now = key; delete log[key]; save();
   let lock; try { lock = await navigator.wakeLock?.request('screen'); } catch { /* не страшно */ }
   try {
@@ -107,17 +111,27 @@ $('#b1').onclick = () => job('#s1', 'edit', 'Правлю', async () => {
   const m = r.moved ? `сдвинулось строк: ${r.moved}` : 'соседи на месте';
   return [`${sec(r.sec)}, ${m}`, `Готово за ${sec(r.sec)}, ${m}.`];
 });
-const photo = (data, name) => job('#s2', 'photo', 'Готовлю скан', async () => {
+const photo = (data, name, example = false) => job('#s2', 'photo', 'Готовлю скан', async () => {
   await needCv(); $('.go span', $('#s2')).dataset.t = 'Ищу лист и чищу';
-  const r = await run('photo', [data, name]); show('#s2', r.png);
-  return [`${sec(r.sec)} (поиск ${sec(r.find)}, чистка ${sec(r.clean)})`, `Готово за ${sec(r.sec)}. ${r.conf ? 'Лист найден.' : 'Лист не нашёл, взял весь кадр.'}`];
+  const r = await run('photo', [data, name, example]); show('#s2', r.png);
+  return [`${sec(r.sec)}, ${r.size}${example ? ', пример' : ', своё фото'} (поиск ${sec(r.find)}, чистка ${sec(r.clean)})`, `Готово за ${sec(r.sec)}. ${r.conf ? 'Лист найден.' : 'Лист не нашёл, взял весь кадр.'}`];
 });
-$('#cam').onchange = async (e) => { const f = e.target.files[0]; if (f) await photo(new Uint8Array(await f.arrayBuffer()), f.name); e.target.value = ''; };
-$('#b2x').onclick = async () => photo(new Uint8Array(await (await fetch('app/photo.jpg')).arrayBuffer()), 'photo.jpg');
+// Камеры на 50 и 200 Мп съели бы всю память: такие снимки уменьшаем до 12 Мп, буквам на листе А4 этого хватает.
+async function calm(f) {
+  try {
+    const b = await createImageBitmap(f), k = Math.sqrt(12.2e6 / (b.width * b.height));
+    if (k >= 1) return f;
+    const c = document.createElement('canvas'); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k);
+    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(b, 0, 0, c.width, c.height); b.close();
+    return await new Promise((ok) => c.toBlob((r) => ok(r || f), 'image/jpeg', .93));
+  } catch { return f; }
+}
+$('#cam').onchange = async (e) => { const f = e.target.files[0]; if (f) await photo(new Uint8Array(await (await calm(f)).arrayBuffer()), f.name); e.target.value = ''; };
+$('#b2x').onclick = async () => photo(new Uint8Array(await (await fetch('app/photo.jpg')).arrayBuffer()), 'photo.jpg', true);
 $('#b3').onclick = () => job('#s3', 'live', 'Собираю', async (t) => {
   await needCv(); $('.go span', $('#s3')).dataset.t = 'Собираю лист';
   const r = await run('live'), all = t(); show('#s3', r.png);
-  return [`${sec(all)}, живых слов ${r.alive} из ${r.words}`, `Готово за ${sec(all)}. Живых слов ${r.alive} из ${r.words}, вопросов ${r.doubt}.`];
+  return [`${sec(all)}, живых слов ${r.alive} из ${r.words}, ${r.src}`, `Готово за ${sec(all)}. Взято: ${r.src}. Живых слов ${r.alive} из ${r.words}, вопросов ${r.doubt}.`];
 });
 // Отправка открывается только прямо от нажатия, поэтому сначала готовим файл, потом отдельная кнопка.
 $('#b4').onclick = async () => {
@@ -128,10 +142,11 @@ $('#b4').onclick = async () => {
     made = null; $('#b4').textContent = 'Подготовить PDF'; save(); draw(); return;
   }
   await job('#s4', 'share', 'Готовлю PDF', async () => {
-    const r = await run('pdf'), f = new File([r.pdf], 'Беловик.pdf', { type: 'application/pdf' });
+    const r = await run('pdf'); show('#s4', r.png);
+    const f = new File([r.pdf], 'Беловик.pdf', { type: 'application/pdf' });
     if (!navigator.canShare?.({ files: [f] })) return ['телефон не умеет отправлять файлы со страницы', 'Этот браузер не умеет отправлять файлы. Так и запишем.'];
     made = f; $('#b4').textContent = 'Открыть меню отправки';
-    return ['файл готов, меню не открывали', 'PDF готов. Нажмите кнопку ещё раз.'];
+    return ['файл готов, меню не открывали', `PDF готов, ${r.kb} КБ. В нём ${r.name}, лист показан ниже. Нажмите кнопку ещё раз.`];
   });
 };
 $('#copy').onclick = async (e) => {

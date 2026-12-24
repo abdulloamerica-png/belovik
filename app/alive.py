@@ -433,6 +433,16 @@ def _pil(path, size, _got={}):
     return _got[path, size]
 
 
+def _stroke(gray):
+    """Средняя толщина штриха: площадь чернил к длине их края. От высоты букв и от ширины слова почти не зависит."""
+    import scantext as ST
+    ink = ST._ink(gray)
+    if ink is None:
+        return 0.0
+    dy, dx = np.gradient(np.pad(ink.astype(np.float32), 1))
+    return 2 * float(ink.sum()) / max(float(np.hypot(dx, dy).sum()), 1e-3)
+
+
 def _styles(R):
     """Похожий шрифт и размер каждой строки: (файл, размер в точках листа, жирный). Соседи подсказывают (usual), но решает сама строка: на листе бывают две гарнитуры."""
     import scantext as ST
@@ -452,11 +462,21 @@ def _styles(R):
             return p if p and all(ord(c) in Ruler(p).map for c in q["text"] if c != " ") else sv.pick_font(*style, q["text"])[1]
         path = file((fam, bold, ital))
         each = []
-        for t, x0, x1 in q["words"]:                            # в одной строке бывают жирные и наклонные слова
+        pens = [_stroke(cut((int(x0), q["box"][1], int(x1), q["box"][3]))) for _, x0, x1 in q["words"]]
+        fat = max((v for v, w in zip(pens, q["words"]) if len(w[0]) > 2), default=0)
+        for i, (t, x0, x1) in enumerate(q["words"]):            # в одной строке бывают жирные и наклонные слова
             style = (fam, bold, ital)
             if len(t) > 1 and len(q["words"]) > 1:
                 sc = ST.font_scores(cut((int(x0), q["box"][1], int(x1), q["box"][3])), t, sv.font_path, fam, _pen)
                 best = max(sc, key=sc.get)
+                rest = [v for j, v in enumerate(pens) if j != i and v and len(q["words"][j][0]) > 1]
+                k = pens[i] / float(np.median(rest)) if rest else 0
+                if k and best[1] and not bold and k < 1.15:
+                    best = style                                # форма похожа на жирную, но штрих не толще, чем у соседей
+                thin = (fam, False, ital)
+                if bold and best == style and pens[i] < .85 * fat and sc.get(thin, -9) > sc[style] - .04:
+                    each.append((file(thin), thin))             # строку сочли жирной из-за одного слова, а это слово заметно тоньше
+                    continue
                 if best != style and style in sc and sc[best] > sc[style] + .04:
                     style = best
             each.append((file(style), style))

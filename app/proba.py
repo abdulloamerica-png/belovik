@@ -5,6 +5,7 @@
 Python просит прочитать картинку (исключение Need), страница читает её и запускает то же действие ещё раз, уже с ответом.
 """
 import hashlib
+import io
 import json
 import os
 import sys
@@ -16,6 +17,8 @@ import pymupdf as fitz  # noqa: E402
 import server as SV  # noqa: E402
 
 GOT, ASK = {}, {}
+SCAN = {}                     # лист из задания 2: из него собираем «Живой скан»
+NOW = {"name": ""}            # что сейчас открыто и уйдёт в PDF
 
 
 class Need(BaseException):
@@ -72,6 +75,7 @@ def _png(top=1.0, width=1100):
 
 def show_invoice():
     SV.load_bytes(open("/app/invoice.pdf", "rb").read(), "Счёт.pdf")
+    NOW["name"] = "счёт без правки"
     return {"png": _png(.5)}
 
 
@@ -86,10 +90,12 @@ def edit(text):
     sec = time.time() - t
     now = [(s["text"], [round(v, 2) for v in s["origin"]]) for s in SV.page_spans(SV.S.doc[0])]
     moved = sum(1 for q in before if q not in now)
+    NOW["name"] = "счёт с вашей суммой"
     return {"png": _png(.5), "sec": sec, "msg": r["msg"], "moved": moved}
 
 
-def photo(data, name):
+def photo(data, name, example=False):
+    from PIL import Image
     data = bytes(data.to_py()) if hasattr(data, "to_py") else bytes(data)
     t = time.time()
     s = SV.scan_add(data, name)
@@ -97,35 +103,48 @@ def photo(data, name):
     t = time.time()
     SV.scan_finish({"ids": [s["id"]], "force": True})
     b = time.time() - t
-    return {"png": _png(), "sec": a + b, "find": a, "clean": b, "conf": s["conf"], "size": f"{s['w']}×{s['h']}"}
+    SCAN.update(pdf=SV.S.doc.tobytes(), example=bool(example))
+    NOW["name"] = "чистый скан примера" if example else "чистый скан вашего фото"
+    return {"png": _png(), "sec": a + b, "find": a, "clean": b, "conf": s["conf"], "size": "×".join(map(str, Image.open(io.BytesIO(data)).size))}
 
 
 def live():
     import ocr as OCR
     OCR._tess = _tess
     os.makedirs("/app/tessdata", exist_ok=True)                     # словари живут у tesseract.js, а программа заходит в эту папку
-    SV.load_bytes(open("/app/scan_invoice.pdf", "rb").read(), "Скан.pdf")
+    SV.load_bytes(SCAN.get("pdf") or open("/app/scan_invoice.pdf", "rb").read(), "Скан.pdf")
     t = time.time()
     r = SV.alive_make({"page": 0})["report"]
     sec = time.time() - t
-    return {"png": _png(.5), "sec": sec, "words": r["words"], "alive": r["alive"], "doubt": len(r["doubt"])}
+    src = "готовый пример" if not SCAN else "пример фото" if SCAN["example"] else "ваше фото"
+    NOW["name"] = f"«Живой скан» ({src})"
+    return {"png": _png(), "sec": sec, "words": r["words"], "alive": r["alive"], "doubt": len(r["doubt"]), "src": src}
 
 
 def pdf():
-    return {"pdf": SV.S.doc.tobytes(garbage=4, deflate=True)}
+    """Файл и его картинка. Картинку рисуем из самого файла: человек видит ровно то, что отправит."""
+    data = SV.S.doc.tobytes(garbage=4, deflate=True)
+    with fitz.open("pdf", data) as d:
+        k = 1100 / d[0].rect.width
+        png = d[0].get_pixmap(matrix=fitz.Matrix(k, k), alpha=False).tobytes("png")
+    return {"pdf": data, "png": png, "name": NOW["name"], "kb": round(len(data) / 1024)}
 
 
 def call(name, *args):
     """Ответ для страницы: {ok}, {ask: картинка для чтения} или {error}."""
     ASK.clear()
     try:
-        return {"ok": globals()[name](*args)}
+        res = {"ok": globals()[name](*args)}
     except Need as e:
-        return {"ask": ASK[str(e)], "key": str(e)}
+        return {"ask": ASK[str(e)], "key": str(e)}                  # прежние ответы не стираем: длинный лист читается в несколько приёмов
     except SV.UserError as e:
-        return {"error": str(e)}
+        res = {"error": str(e)}
+    except Exception:
+        GOT.clear()
+        raise
+    GOT.clear()                                                     # дело сделано: прочитанное с документа не храним
+    return res
 
 
 def answer(key, data):
-    GOT.clear()
     GOT[key] = bytes(data.to_py()) if hasattr(data, "to_py") else bytes(data)

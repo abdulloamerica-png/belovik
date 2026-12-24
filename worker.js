@@ -4,7 +4,7 @@ let py, P;
 const say = (m, t) => postMessage(m, t || []);
 const FILES = ['server.py', 'surgeon.py', 'scanner.py', 'scantext.py', 'ocr.py', 'alive.py', 'check.py', 'proba.py', 'invoice.pdf', 'scan_invoice.pdf'];
 const FONTS = ['arial', 'arialbd', 'ariali', 'arialbi', 'times', 'timesbd', 'timesi', 'timesbi', 'calibri', 'calibrib', 'calibrii', 'calibriz'];
-const get = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`Не загрузилось: ${u} (${r.status})`); return new Uint8Array(await r.arrayBuffer()); };
+const get = async (u, o) => { const r = await fetch(u, o); if (!r.ok) throw new Error(`Не загрузилось: ${u} (${r.status})`); return new Uint8Array(await r.arrayBuffer()); };
 const mem = () => Math.round(py._module.HEAPU8.length / 1048576);
 
 const jobs = {
@@ -17,7 +17,7 @@ const jobs = {
     await py.loadPackage(new URL('./py/pymupdf-1.27.2.2-cp314-abi3-pyemscripten_2026_0_wasm32.whl', import.meta.url).href, { messageCallback() {}, checkIntegrity: false });
     say({ note: 'Загружаю Беловик и шрифты' });
     py.FS.mkdirTree('/app'); py.FS.mkdirTree('/win/Fonts');
-    await Promise.all([...FILES.map(async (f) => py.FS.writeFile('/app/' + f, await get('./app/' + f))),
+    await Promise.all([...FILES.map(async (f) => py.FS.writeFile('/app/' + f, await get('./app/' + f, { cache: 'no-cache' }))),
       ...FONTS.map(async (f) => py.FS.writeFile(`/win/Fonts/${f}.ttf`, await get(`./fonts/${f}.ttf`)))]);
     say({ note: 'Запускаю' });
     py.runPython("import sys; sys.path.insert(0, '/app')");
