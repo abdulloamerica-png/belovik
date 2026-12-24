@@ -19,10 +19,16 @@ MODES = ("color", "gray", "photo")
 
 def load(data):
     """Фото из байтов -> картинка BGR (с учётом поворота телефона)."""
-    img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
+    img = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
+    if img.mode != "RGB":
+        img = img.convert("RGB")
     if max(img.size) > 5000:
         img.thumbnail((5000, 5000), Image.LANCZOS)
-    return cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2BGR)
+    out = np.array(img)
+    img = None
+    for y in range(0, len(out), 256):                       # меняем местами красный и синий на месте, без ещё одной копии фото
+        out[y:y + 256] = out[y:y + 256, :, ::-1].copy()
+    return out
 
 
 # ------------------------------------------------------------- углы листа ----
@@ -217,7 +223,10 @@ def _step(x, a, b):
 
 
 def enhance(bgr, mode="color"):
-    """Чистый лист. color: текст чёрный, цветные чернила живые; gray: оттенки серого; photo: без обработки."""
+    """Чистый лист. color: текст чёрный, цветные чернила живые; gray: оттенки серого; photo: без обработки.
+
+    Лист идёт полосами: целиком промежуточные картинки занимали гигабайт, и телефон закрывал страницу. Полоса берётся
+    с запасом сверху и снизу больше всех размытий вместе, поэтому швов нет и результат тот же, что у целого листа."""
     if mode == "photo":
         return bgr
     h, w = bgr.shape[:2]
@@ -227,14 +236,27 @@ def enhance(bgr, mode="color"):
     k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19))
     light = cv2.morphologyEx(small, cv2.MORPH_CLOSE, k)
     light = cv2.GaussianBlur(cv2.medianBlur(light, 21), (0, 0), 5)
-    light = np.maximum(cv2.resize(light, (w, h), interpolation=cv2.INTER_LINEAR).astype(np.float32), 24)
-    n = bgr.astype(np.float32) / light                      # тень и желтизна ушли, бумага около 1
-    n = np.clip(n, 0, 1.15)
+    light = np.maximum(cv2.resize(light, (w, h), interpolation=cv2.INTER_LINEAR), 24)
     unit = max(h, w) / 3508                                 # толщины считаем от листа 300 точек/дюйм
+    bright = np.percentile(light[::16, ::16].astype(np.float32).mean(axis=2), 90)
+    lowest = min(float(light[y:y + BAND].astype(np.float32).mean(axis=2).min()) for y in range(0, h, BAND))
+    shade = 1 - _step(lowest / bright, 0.30, 0.72) > 0.02   # есть ли на листе глубокая тень
+    pad, out = int(56 * unit) + 16, np.empty_like(bgr)
+    for y in range(0, h, BAND):
+        a, b = max(0, y - pad), min(h, y + BAND + pad)
+        out[y:y + BAND] = _clean(bgr[a:b], light[a:b].astype(np.float32), bright, shade, unit, mode)[y - a:y - a + BAND]
+    return out
+
+
+BAND = 384                                                  # высота полосы
+
+
+def _clean(bgr, light, bright, shade, unit, mode):
+    """Очистка одной полосы листа."""
+    n = np.clip(bgr.astype(np.float32) / light, 0, 1.15)    # тень и желтизна ушли, бумага около 1
     # в глубокой тени камера шумит, и после выравнивания шум усиливается: там сглаживаем сильнее
-    lum0 = light.mean(axis=2)
-    dark = 1 - _step(lum0 / np.percentile(lum0[::16, ::16], 90), 0.30, 0.72)
-    if dark.max() > 0.02:
+    dark = 1 - _step(light.mean(axis=2) / bright, 0.30, 0.72)
+    if shade:
         n += (cv2.GaussianBlur(n, (0, 0), max(1.0, 2.2 * unit)) - n) * (0.85 * dark)[..., None]
     gray = n @ np.array([0.114, 0.587, 0.299], np.float32)
     if mode == "gray":

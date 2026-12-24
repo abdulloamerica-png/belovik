@@ -27,9 +27,12 @@ def coverage(gray):
     flat, ink = OCR._binary(gray)
     core = float(np.percentile(flat[ink > 0], 12)) if (ink > 0).any() else 0.0
     paper = float(np.median(flat[ink == 0]))
-    a = (paper - flat.astype(np.float32)) / max(paper - core, 1)
-    a[a < .08] = 0
-    return np.clip(a, 0, 1), ink
+
+    def part(q):
+        a = (paper - q.astype(np.float32)) / max(paper - core, 1)
+        a[a < .08] = 0
+        return np.clip(a, 0, 1)
+    return OCR.bands(part, flat, dtype=np.float32), ink
 
 
 def skew(ink):
@@ -158,21 +161,32 @@ def _corr(a, b):
 
 def vote(group, size):
     """Буквы голосуют: среднее по группе, непохожие не участвуют."""
-    pics = np.stack([_centred(L, size) for L in group[:24]])
-    mean = pics.mean(axis=0)
+    pics = np.empty((min(len(group), 24), size, size), np.float32)
+    for i, L in enumerate(group[:24]):
+        pics[i] = _centred(L, size)
+
+    def middle(good):
+        out = np.zeros((size, size), np.float32)
+        for i in np.where(good)[0]:
+            out += pics[i]
+        return out / np.float32(good.sum())
+    mean = middle(np.ones(len(pics), bool))
     if len(pics) > 2:
         small = np.stack([_flat(p) for p in pics])
         for _ in range(2):
             like = small @ _flat(mean)
             good = like >= min(.97, float(np.median(like)) - .03)
-            mean = pics[good].mean(axis=0) if good.any() else mean
+            mean = middle(good) if good.any() else mean
     return mean
 
 
-def printed(path, ch, em, size, _got={}):
+PRINTED = {}
+
+
+def printed(path, ch, em, size):
     """Та же буква из похожего шрифта: второй свидетель, независимый от фото."""
     k = (path, ch, round(em), size)
-    if k not in _got:
+    if k not in PRINTED:
         from PIL import Image, ImageDraw, ImageFont
         f = ImageFont.truetype(path, max(8, round(em * UP / 2)))
         im = Image.new("L", (size // 2, size // 2))
@@ -184,8 +198,8 @@ def printed(path, ch, em, size, _got={}):
             q = cv2.warpAffine(q, np.float32([[1, 0, size / 4 - .5 - cx], [0, 1, size / 4 - .5 - cy]]), q.shape[::-1])
             q = cv2.GaussianBlur(q, (0, 0), UP * .35)
         q = q.ravel() - q.mean()
-        _got[k] = q / max(float(np.sqrt((q * q).sum())), 1e-6)
-    return _got[k]
+        PRINTED[k] = q / max(float(np.sqrt((q * q).sum())), 1e-6)
+    return PRINTED[k]
 
 
 def admit(ls, k, ch, size, look_of):
@@ -200,10 +214,9 @@ def admit(ls, k, ch, size, look_of):
     return [L for L in ls if L.clean]
 
 
-def witness(group, mean, size, look_of):
+def witness(group, flat, size, look_of):
     """Каждой букве ставит оценку: похожа ли на свою группу и не похожа ли на соперницу больше, чем на себя.
     Буквы ничего не исправляют, а только поднимают руку: сомнительное слово останется кусочком фото."""
-    flat = {g: _flat(m) for g, m in mean.items()}
     for g, ls in group.items():
         k, ch = g
         rivals = sorted({o for a in ALIKE if ch in a for o in a if o != ch and o.translate(TWINS) != ch.translate(TWINS)})
@@ -392,12 +405,13 @@ def look(gray, color=None, style=None):
     cov, ink = coverage(gray)
     tint = np.zeros(gray.shape, bool)
     if color is not None:                                       # печать и подпись: цветные чернила отдельно
-        c = color.astype(np.int16)
-        t = ((c.max(axis=2) - c.min(axis=2)) > 38).astype(np.uint8)
+        t = OCR.bands(lambda c: (c.max(axis=2).astype(np.int16) - c.min(axis=2)) > 38, color, dtype=np.uint8)
         t = cv2.morphologyEx(t, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
         n, lab, st, _ = cv2.connectedComponentsWithStats(cv2.dilate(t, np.ones((25, 25), np.uint8)))
-        big = [i for i in range(1, n) if (t[lab == i] > 0).sum() > 400]
-        tint = np.isin(lab, big) & (cv2.dilate(t, np.ones((3, 3), np.uint8)) > 0)
+        big = np.bincount(lab[t > 0], minlength=n) > 400
+        big[0] = False
+        tint = big[lab] & (cv2.dilate(t, np.ones((3, 3), np.uint8)) > 0)
+        del lab
     lines = OCR.read(gray)
     if tint.any():
         n, lab, st, _ = cv2.connectedComponentsWithStats(cv2.dilate(tint.astype(np.uint8), np.ones((25, 25), np.uint8)))
@@ -547,7 +561,9 @@ def _page(R, lines, dead, em_of, fonts, strokes, patches, ink, shade=()):
 
 def _draw(d):
     px = d[0].get_pixmap(matrix=fitz.Matrix(K, K), alpha=False, colorspace=fitz.csGRAY)
-    return np.frombuffer(px.samples, np.uint8).reshape(px.height, px.width)
+    out = np.frombuffer(px.samples, np.uint8).reshape(px.height, px.width)
+    fitz.TOOLS.store_shrink(100)                                # раскрытые картинки листа больше не нужны
+    return out
 
 
 def _same(A, B):
@@ -604,7 +620,8 @@ def compose(R, said=None):
     Возвращает (документ, отчёт)."""
     said = said or {}
     H, W = R["gray"].shape
-    cov, ink, full = R["cov"].copy(), R["ink"].copy(), R["cov"].copy()
+    full = R.pop("cov")                                         # забираем насовсем: каждая копия листа это 35 МБ
+    cov, ink = full.copy(), R["ink"].copy()
     pic = R["color"] if R["color"] is not None else cv2.cvtColor(R["gray"], cv2.COLOR_GRAY2BGR)
     R["paper"] = np.percentile(pic[::9, ::9].reshape(-1, 3), 70, axis=0)
     cov[R["tint"]], ink[R["tint"]] = 0, 0
@@ -652,9 +669,15 @@ def compose(R, said=None):
                 if L.clean:
                     group.setdefault(L.key, []).append(L)
     size = {k: int(np.ceil(UP * e * 1.7 / 2) * 2) for k, e in em_of.items()}
-    group = {g: ls for g, ls in ((g, admit(ls, *g, size, look_of)) for g, ls in group.items()) if ls}
-    mean = {g: vote(ls, size[g[0]]) for g, ls in group.items()}
-    witness(group, mean, size, look_of)
+    forms = {}                                                  # контуры средних букв
+    for k in {g[0]: 1 for g in group}:                          # по одному шрифту: увеличенная буква весит больше мегабайта, все сразу не держим
+        own = {g: ls for g, ls in ((g, admit(ls, *g, size, look_of)) for g, ls in group.items() if g[0] == k) if ls}
+        flat = {}
+        for g, ls in own.items():
+            m = vote(ls, size[k])
+            flat[g], forms[g] = _flat(m), outline(m)
+        witness(own, flat, size, look_of)
+        PRINTED.clear()
     group = {}
     for ln in lines:
         for w in ln["words"]:
@@ -674,7 +697,7 @@ def compose(R, said=None):
                 b = Ruler(look_of[k][0])(ch)
                 adv[ch], adv["<" + ch] = max(1, round(b[2] * EM)) * em / EM, (b[0] + b[1]) / 2 * em
                 continue
-            cont = outline(mean[k, ch])
+            cont = forms[k, ch]
             off = float(np.median([L.cx - L.x0 for L in good]))
             up = float(np.median([L.word - L.cy for L in good]))
             gl[ch] = (cont, size[k] / 2, up, left + off, wide)
@@ -685,7 +708,8 @@ def compose(R, said=None):
     flat = OCR._binary(R["gray"])[0]
     tone = min(.35, float(np.percentile(flat[ink > 0], 12)) / 255) if (ink > 0).any() else 0.0
     # сверка: каждая буква и каждое слово против фото
-    shot = lambda dead, patches: np.clip((255 - _draw(_page(R, lines, dead, em_of, fonts, strokes, patches, tone)).astype(np.float32)) / (255 * (1 - tone)), 0, 1)
+    dark = lambda q: np.clip((255 - q.astype(np.float32)) / (255 * (1 - tone)), 0, 1)
+    shot = lambda dead, patches: OCR.bands(dark, _draw(_page(R, lines, dead, em_of, fonts, strokes, patches, tone)), dtype=np.float32)
     B, dead, doubt, seal = shot(set(), []), set(), [], set()
     main = max(em_of, key=lambda k: sum(len(q) for g, q in group.items() if g[0] == k)) if group else 0
     for ln in lines:
@@ -761,8 +785,9 @@ def compose(R, said=None):
             patches.append(_piece(R, (x, y, x + bw, y + bh), R["tint"][y:y + bh, x:x + bw]))
             stamps += 1
     # закон сохранения чернил: всё, что осталось необъяснённым (и под печатью тоже), кладём кусочком фото
+    B = None
     B = shot(dead, patches)
-    rest = ((full > .3) & (cv2.dilate(B, k3) < full - .2)).astype(np.uint8)
+    rest = OCR.bands(lambda f, b: (f > .3) & (cv2.dilate(b, k3) < f - .2), full, B, dtype=np.uint8, edge=1)
     n, lab, st, _ = cv2.connectedComponentsWithStats(cv2.dilate(rest, k3))
     dust = 0.0
     for i in range(1, n):
@@ -779,9 +804,10 @@ def compose(R, said=None):
                     if w["id"] not in dead and w["id"] not in said and a[0] - .35 * main_em < x + bw and x < a[2] + .35 * main_em and a[1] < y + bh / 2 < a[3] + .1 * main_em and bh < main_em:
                         doubt.append({"id": w["id"], "px": [min(a[0] + 1, x + 1), max(a[2] - 2, x + bw - 1)], "why": "рядом непрочитанный знак", "text": "".join(L.c for L in w["ls"]), "box": [v / K for v in (min(a[0], x), a[1], max(a[2], x + bw), a[3])], "diff": 0})
     doc = _page(R, lines, dead, em_of, fonts, strokes, patches, tone, shade)
+    B = lab = None
     B = shot(dead, patches)
-    lost = float(np.clip(full - cv2.dilate(B, k3) - .12, 0, None).sum() / max(full.sum(), 1))
-    more = float(np.clip(B - cv2.dilate(full, k3) - .12, 0, None).sum() / max(B.sum(), 1))
+    over = lambda a, b: float(OCR.bands(lambda p, q: np.clip(p - cv2.dilate(q, k3) - .12, 0, None), a, b, dtype=np.float32, edge=1).sum() / max(a.sum(), 1))
+    lost, more = over(full, B), over(B, full)
     words = sum(len(ln["words"]) for ln in lines) - len(seal)
     doubt.sort(key=lambda q: q["id"])
     return doc, {"words": words, "alive": words - len(dead - seal), "letters": sum(len(q) for q in group.values()), "shapes": len(group), "lines": len(strokes),
@@ -803,6 +829,7 @@ def main():
     if os.path.exists(data):
         with open(data, "rb") as f:                             # свой же временный файл, записан этим модулем
             R = pickle.load(f)
+        R["cov"], R["ink"] = coverage(R["gray"])
         with open(words, encoding="utf-8") as f:
             said = {int(k): tuple(v) for k, v in json.load(f).items()}
     else:
@@ -811,7 +838,7 @@ def main():
         bgr = cv2.imdecode(np.fromfile(os.path.join(job, "sheet.png"), np.uint8), cv2.IMREAD_COLOR)
         R = study(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), bgr)
         with open(data, "wb") as f:
-            pickle.dump(R, f, protocol=5)
+            pickle.dump({k: v for k, v in R.items() if k not in ("cov", "ink")}, f, protocol=5)      # их быстрее посчитать, чем хранить
     doc, rep = compose(R, said)
     rep.pop("votes")
     rep.pop("match")
