@@ -1,6 +1,6 @@
 /* Работа без интернета. Хранятся только файлы самой программы, документы сюда не попадают никогда. */
-const VERSION = '1.0 от 24.12.2026, c84fed', SHELL = 'belovik-shell-' + VERSION, ENGINE = 'belovik-engine';
-const PAGES = ['index.html', 'app.css', 'app.js', 'ui.js', 'scan.js', 'engine.js', 'store.js', 'worker.js', 'fonts/GolosText.ttf', 'files.json', 'manifest.webmanifest', 'icons/icon.svg', 'icons/192.png', 'icons/512.png', 'icons/mask.png', 'icons/apple.png', 'demo/invoice.pdf', 'demo/photo.jpg', 'licenses.html'];
+const VERSION = '1.0 от 24.12.2026, daed90', SHELL = 'belovik-shell-' + VERSION, ENGINE = 'belovik-engine';
+const PAGES = ['index.html', 'app.css', 'early.js', 'app.js', 'ui.js', 'scan.js', 'engine.js', 'store.js', 'worker.js', 'fonts/GolosText.ttf', 'files.json', 'manifest.webmanifest', 'icons/icon.svg', 'icons/192.png', 'icons/512.png', 'icons/mask.png', 'icons/apple.png', 'demo/invoice.pdf', 'demo/photo.jpg', 'licenses.html'];
 const root = new URL('./', self.location).pathname;
 let list = null, shared = null;
 const engine = async () => list || (list = new Map((await (await (await caches.open(SHELL)).match('files.json')).json()).files.map((f) => [f.u, f.u + '?v=' + f.h])));
@@ -10,7 +10,8 @@ self.addEventListener('install', (e) => e.waitUntil((async () => {
   await c.addAll(PAGES.map((p) => new Request(p, { cache: 'reload' })));
   if (await caches.has(ENGINE)) {                 // движок уже в телефоне: сразу докачиваем то, что изменилось, иначе без интернета новая версия не запустится
     const store = await caches.open(ENGINE);
-    if ((await store.keys()).length) for (const [u, key] of await engine()) if (!await store.match(key)) await store.put(key, await good(u));
+    const had = new Set((await store.keys()).map((r) => new URL(r.url).pathname.slice(root.length)));
+    for (const [u, key] of await engine()) if (had.has(u) && !await store.match(key)) await store.put(key, await good(u));      // чего ещё не было, докачает сама программа, с показом хода
   }
 })()));
 const good = async (u) => { const r = await fetch(u, { cache: 'reload' }); if (!r.ok) throw new Error(u); return r; };

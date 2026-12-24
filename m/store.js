@@ -18,25 +18,25 @@ const files = async () => plan || (plan = await (await fetch('files.json')).json
 const key = (f) => f.u + '?v=' + f.h, segKey = (f, i) => `${key(f)}&part=${i}`, path = (u) => { const q = new URL(u, location.href); return q.pathname + q.search; };
 const sum = (it) => [...it].reduce((a, b) => a + b, 0), pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
-/** Сколько осталось скачать: {left, total, wheel}. left = 0: движок уже в телефоне. */
+/** Сколько осталось скачать. core: без этого не откроется PDF. photo: нужно только для фото и сканов, докачивается вторым шагом. */
 export async function engineLeft() {
   const p = await files(), total = sum(p.files.map((f) => f.n));
-  if (!('caches' in self)) return { left: total, total, wheel: p.wheel, noStore: true };
-  const c = await caches.open(ENGINE), have = new Set((await c.keys()).map((r) => path(r.url))); let left = 0;
+  if (!('caches' in self)) return { left: total, core: total, photo: 0, total, wheel: p.wheel, noStore: true };
+  const c = await caches.open(ENGINE), have = new Set((await c.keys()).map((r) => path(r.url))), left = [0, 0];
   for (const f of p.files) {
     if (have.has(path(key(f)))) continue;
     let n = f.n; for (let i = 0; have.has(path(segKey(f, i))); i++) n -= SEG;
-    left += Math.max(n, 1);
+    left[f.p ? 1 : 0] += Math.max(n, 1);
   }
-  return { left, total, wheel: p.wheel };
+  return { left: left[0] + left[1], core: left[0], photo: left[1], total, wheel: p.wheel };
 }
 
 /** Качает недостающее кусками по 2 МБ, каждый кусок сразу ложится в телефон. Обрыв, закрытая вкладка, севший телефон: следующий раз продолжит с этого места.
- *  onStep(скачано, всего, ждём ли связь). */
-export async function fetchEngine(onStep) {
-  const p = await files(), total = sum(p.files.map((f) => f.n)), c = await caches.open(ENGINE), todo = [], part = new Map(), waits = new Set(), stop = new AbortController();
+ *  onStep(скачано, всего, ждём ли связь). photo: вторая часть, для фото и сканов. */
+export async function fetchEngine(onStep, photo = false) {
+  const p = await files(), mine = p.files.filter((f) => !!f.p === photo), total = sum(mine.map((f) => f.n)), c = await caches.open(ENGINE), todo = [], part = new Map(), waits = new Set(), stop = new AbortController();
   let done = 0; const step = () => stop.signal.aborted || onStep(Math.min(total, done + sum(part.values())), total, waits.size > 0 && waits.size === part.size);
-  for (const f of p.files) if (await c.match(key(f))) done += f.n; else todo.push(f);
+  for (const f of mine) if (await c.match(key(f))) done += f.n; else todo.push(f);
   step(); todo.sort((a, b) => b.n - a.n);
   const one = async (f) => {
     const segs = []; let tail = [], tn = 0, stuck = 0, spoiled = 0; const got = () => segs.length * SEG + tn, reset = () => { segs.length = 0; tail = []; tn = 0; };

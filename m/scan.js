@@ -15,7 +15,7 @@ export async function addPhotos(files, asked, camera = false) {
     await long(files.length > 1 ? 'Готовлю листы' : 'Готовлю лист', '', async (say) => {
       await photoReady();
       for (const [i, f] of files.entries()) {
-        if (files.length > 1) say(`Лист ${i + 1} из ${files.length}`);
+        say(files.length > 1 ? `Лист ${i + 1} из ${files.length}` : 'Готовлю лист');
         const b = await calm(f), data = new Uint8Array(await b.arrayBuffer());
         try { const { scan } = await run('scan_add', { data, name: f.name || 'photo.jpg', camera }, { move: [data.buffer] }); const old = sc.redo && sc.list.indexOf(sc.redo); if (sc.redo && old >= 0) { await drop(sc.redo); sc.list.splice(old, 0, scan); } else sc.list.push(scan); sc.redo = null; sc.cur = scan; } catch (e) { if (e.broken) throw e; toast(e.message, true); }
       }

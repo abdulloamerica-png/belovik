@@ -12,6 +12,12 @@
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/apple.png">
 <link rel="stylesheet" href="app.css">
+<link rel="modulepreload" href="app.js">
+<link rel="modulepreload" href="ui.js">
+<link rel="modulepreload" href="engine.js">
+<link rel="modulepreload" href="store.js">
+<link rel="modulepreload" href="scan.js">
+<script src="early.js"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -45,7 +51,7 @@
     <button class="act" id="aOpen"><svg class="ic"><use href="#i-open"/></svg><span><b>Открыть PDF или фото</b><small>Исправить строку, подписать, сложить страницы</small></span></button>
     <button class="act" id="aDemo"><svg class="ic"><use href="#i-try"/></svg><span><b>Попробовать на примере</b><small>Придуманный счёт, портить можно</small></span></button>
   </div>
-  <div id="load" class="load" aria-live="polite"></div>
+  <div id="load" class="load" aria-live="polite"><span>Открываю программу…</span></div>
 </main>
 
 <section id="doc" hidden aria-label="Документ">

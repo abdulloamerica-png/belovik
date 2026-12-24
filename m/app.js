@@ -3,13 +3,14 @@ import { sigs, rec } from './store.js';
 import { $, h, ic, btn, clamp, many, mb, st, toast, long, soft, safe, openSheet, closeSheet, ask } from './ui.js';
 import { startScan, addPhotos, scanBack, scanOpen } from './scan.js';
 
-hooks.load = (n, all, text) => {
+hooks.load = (n, all, text, photo) => {
   const box = $('#load');
-  if (!all) { homeNote(); return; }
-  if (!$('#wait').hidden) { $('#wBar').hidden = false; $('#wBar i').style.width = n / all * 100 + '%'; $('#wText').textContent = text || `Скачиваю программу: ${mb(n)} из ${mb(all)}`; }
+  if (!all) { $('#wBar').hidden = true; homeNote(); return; }
+  if (!$('#wait').hidden) { $('#wBar').hidden = false; $('#wBar i').style.width = n / all * 100 + '%'; $('#wText').textContent = text || `${photo ? 'Докачиваю часть для фото' : 'Скачиваю программу'}: ${mb(n)} из ${mb(all)}`; }
   let b = $('.bar i', box); if (!b) { box.replaceChildren(h('span'), h('div', 'bar')); b = h('i'); $('.bar', box).append(b); }
-  b.style.width = n / all * 100 + '%'; $('span', box).textContent = text ? text + '…' : `Скачиваю программу: ${mb(n)} из ${mb(all)}. Нужно один раз.`;
+  b.style.width = n / all * 100 + '%'; $('span', box).textContent = text ? text + '…' : photo ? `PDF уже можно открывать. Докачиваю часть для фото: ${mb(n)} из ${mb(all)}.` : `Скачиваю программу: ${mb(n)} из ${mb(all)}. Нужно один раз.`;
 };
+hooks.slow = (f) => ($('#wait').hidden ? long('Докачиваю часть для фото', 'Это один раз.', f) : f());
 let reviving = false;
 hooks.broken = async () => {                              // память кончилась или движок упал: поднимаем заново вместе с работой
   if (reviving) return; reviving = true; stop();
@@ -22,19 +23,17 @@ hooks.broken = async () => {                              // память кон
 /** Перед первым делом: движок скачан и запущен. */
 export async function need() {
   if (ready()) return boot();
-  const q = await left().catch(() => ({ left: 0 }));
-  return long(q.left ? 'Скачиваю программу' : 'Запускаю', q.left ? 'Это один раз, дальше работает и без интернета.' : '', async () => {
-    try { await boot(); } catch (e) {
-      throw new Error(/fetch|network|Load failed|Не загрузилось|Обрыв|aborted/i.test(e.message) ? 'Связь оборвалась. Скачанное сохранено, нажмите ещё раз, и продолжу с того же места.' : e.name === 'QuotaExceededError' ? 'В телефоне мало места. Нужно около 60 МБ.' : e.message);
-    }
-  });
+  const q = await left().catch(() => ({ core: 0 }));
+  return long(q.core ? 'Скачиваю программу' : 'Запускаю', q.core ? 'Это один раз, дальше работает и без интернета.' : '', boot);
 }
+const getAll = () => safe(async () => { await need(); photoReady().then(homeNote, (e) => { if (!st.info) toast(e.message, true); }); });      // первая часть под замком, вторая тихо следом
 
 // ---------- начальный экран ----------
 async function homeNote() {
   const box = $('#load'); let q; try { q = await left(); } catch { box.replaceChildren(h('span', '', 'Нет связи с сайтом программы.'), btn('btn lite', 'Повторить', homeNote)); return; }
   if (q.left) {
-    box.replaceChildren(h('span', '', q.left < q.total ? `Осталось докачать ${mb(q.left)} из ${mb(q.total)}. Потом программа работает без интернета.` : `Первый запуск: телефон скачает программу, ${mb(q.left)}, один раз. Лучше через Wi-Fi. Потом она работает без интернета.`), btn('btn lite', q.left < q.total ? 'Докачать' : 'Скачать сейчас', () => safe(need)));
+    const all = q.left === q.total, text = !q.core ? `PDF уже можно открывать. Для фото и сканов осталось докачать ${mb(q.left)}.` : all ? `Первый запуск: телефон скачает программу, ${mb(q.left)}, один раз. Лучше через Wi-Fi. Потом она работает без интернета.` : `Осталось докачать ${mb(q.left)} из ${mb(q.total)}. Потом программа работает без интернета.`;
+    box.replaceChildren(h('span', '', text), btn('btn lite', all ? 'Скачать сейчас' : 'Докачать', getAll));
     return;
   }
   box.replaceChildren(h('span', '', 'Программа в телефоне, интернет больше не нужен.'));
@@ -425,7 +424,7 @@ $('#aDemo').onclick = () => ask('Что попробовать?', 'Оба док
 const demo = (u, name, type = 'application/pdf') => safe(async () => { const r = await fetch(u); if (!r.ok) throw new Error('Пример не загрузился. Проверьте связь.'); await takeFiles([new File([await r.blob()], name, { type })]); });
 $('#bAbout').onclick = () => {
   const a = (t, u) => { const e = Object.assign(h('a', '', t), { href: u, target: '_blank', rel: 'noopener' }); return e; }, p = h('p'); p.append('Свободная программа. ', a('Исходный код', 'https://github.com/abdulloamerica-png/belovik'), ', ', a('лицензии', 'licenses.html'), '.');
-  openSheet([h('h2', '', 'О программе'), h('p', '', 'Беловик правит PDF и бумаги прямо в телефоне. Документы никуда не отправляются. В телефоне хранятся сама программа, ваши подписи и одна копия несохранённой работы, она стирается после сохранения.'), h('p', '', 'Правьте свои документы и черновики. Подделка чужих документов наказывается по закону.'), h('p', '', 'Чего пока нет: перевода в Word, открытия Word и Excel, чтения рукописного текста. Цифры на сканах сверяйте глазами.'), p, h('small', '', `Версия 1.0 от 24.12.2026, c84fed${stat.mem ? `, память движка ${stat.mem} МБ` : ''}`)]);
+  openSheet([h('h2', '', 'О программе'), h('p', '', 'Беловик правит PDF и бумаги прямо в телефоне. Документы никуда не отправляются. В телефоне хранятся сама программа, ваши подписи и одна копия несохранённой работы, она стирается после сохранения.'), h('p', '', 'Правьте свои документы и черновики. Подделка чужих документов наказывается по закону.'), h('p', '', 'Чего пока нет: перевода в Word, открытия Word и Excel, чтения рукописного текста. Цифры на сканах сверяйте глазами.'), p, h('small', '', `Версия 1.0 от 24.12.2026, daed90${stat.mem ? `, память движка ${stat.mem} МБ` : ''}`)]);
 };
 
 // ---------- запуск ----------
@@ -438,4 +437,5 @@ if ('serviceWorker' in navigator) {
   }
 }
 navigator.storage?.persist?.().catch(() => 0);
-showHome().then(async () => { const q = await left().catch(() => ({ left: 1 })); if (!q.left) boot().catch(() => 0); });     // уже скачано: запускаемся заранее, пока человек выбирает
+showHome().then(async () => { const q = await left().catch(() => ({ core: 1 })); if (!q.core) boot().then(() => q.photo && photoReady().then(homeNote)).catch(() => 0); });     // уже скачано: запускаемся заранее, пока человек выбирает
+window.belovikUp = 1;
