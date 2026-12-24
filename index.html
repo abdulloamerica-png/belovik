@@ -219,7 +219,7 @@ html:not(.js) :is(.dock,.find,.file,#s2,.desk){display:none}
 <body>
 <a class="skip" href="#install">Сразу к установке</a>
 <header class="nav"><div class="wrap">
-  <a class="logo" href="#top" aria-label="Беловик, в начало"><img src="icon.svg" alt="" width="32" height="32"><b>Беловик</b></a>
+  <a class="logo" href="#top" aria-label="Беловик, в начало"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%232F4FE0'/%3E%3Cpath d='M19 12h19l9 9v31H19z' fill='%23fff'/%3E%3Cpath d='M38 12v9h9z' fill='%23B9C6FF'/%3E%3Cpath d='M26 30h14M26 37h9' stroke='%2317214D' stroke-width='3.200' stroke-linecap='round'/%3E%3Ccircle cx='41' cy='44' r='7.500' fill='none' stroke='%232F4FE0' stroke-width='3'/%3E%3C/svg%3E" alt="" width="32" height="32"><b>Беловик</b></a>
   <nav aria-label="Разделы"><a href="#bumaga">Бумага</a><a href="#telefon">Телефон</a><a href="#windows">Windows</a><a href="#akt">Проверка</a><a href="#install">Установка</a></nav>
   <a class="btn sm win" data-dl href="https://github.com/abdulloamerica-png/belovik/releases/latest/download/Belovik.exe">Скачать</a><a class="btn sm mob" href="m/">Открыть</a>
 </div></header>
@@ -304,6 +304,8 @@ const one = $('.one'), two = $('.two'), s1 = $('#s1'), s2 = $('#s2'), n = $('#n'
 const ruler = $$('.ruler i'), steps = $$('.step'), words = $$('.live .t').map((e) => [e, parseFloat(e.style.top)]), file = $('.file'), find = $('.find'), bare = $('.bare');
 const probe = D.body.appendChild(Object.assign(D.createElement('i'), { style: 'position:absolute;top:0;width:0;height:100svh;visibility:hidden' }));
 let G = {};
+/* первый экран готов: картинки второй сцены едут заранее, чтобы на медленной связи успеть к прокрутке */
+addEventListener('load', () => setTimeout(() => $$('.two img').forEach((i) => { i.loading = 'eager'; }), 300));
 /* связь оборвалась на картинке: ещё одна попытка */
 D.addEventListener('error', ({ target: i }) => { if (i.tagName === 'IMG' && !i.dataset.again) { i.dataset.again = 1; setTimeout(() => { i.src = i.getAttribute('src') + '?2'; }, 1800); } }, true);
 
