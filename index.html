@@ -243,7 +243,7 @@ html:not(.js) :is(.dock,.find,.file,#s2,.desk){display:none}
   <svg class="find" aria-hidden="true"><path/><g></g></svg>
   <div class="file" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 2.5h8l4.500 4.500v14.500H6z"/><path d="M14 2.500v4.500h4.500"/></svg><span><b>Счёт 245_изменён.pdf</b>Оригинал остался как был</span></div>
   <div class="say steps"><div class="wrap">
-    <div class="step"><h2>Счёт на бумаге? Снимите его телефоном</h2><p>Края листа программа найдёт сама. Если снимок смазан или лист снят издалека, скажет сразу, пока бумага под рукой.</p></div>
+    <div class="step"><h2>Счёт на бумаге? Снимите его телефоном</h2><p>Края листа программа найдёт сама, загнутый угол распрямит. Если снимок смазан или лист снят издалека, скажет сразу, пока бумага под рукой.</p></div>
     <div class="step"><h2>Тени ушли, лист стал ровным</h2><p>Чёрный текст остаётся чёрным, синяя печать остаётся синей.</p></div>
     <div class="step"><h2>Скан снова стал текстом</h2><p>Беловик читает слова и ставит на их место живые буквы. Где не уверен, оставляет фото и спрашивает вас.<span class="if-fine"> Нажмите на любую строку листа и попробуйте.</span></p></div>
     <div class="step"><h2>Подпись легла на строку</h2><p>Распишитесь на белой бумаге и сфотографируйте. Белый фон программа уберёт, а подпись запомнит на следующий раз.</p></div>
@@ -297,7 +297,7 @@ html:not(.js) :is(.dock,.find,.file,#s2,.desk){display:none}
 <script>(() => {
 'use strict';
 const D = document, R = D.documentElement, $ = (s, e = D) => e.querySelector(s), $$ = (s, e = D) => [...e.querySelectorAll(s)];
-const Q = {"wide":{"w":4000,"h":2500,"q":[[0.5222,0.14687],[0.8637,0.1969],[0.8366,0.97096],[0.42889,0.89552]]},"ink":[163,735,245,304],"tall":{"w":1300,"h":2600,"q":[[0.17767,0.41989],[0.87772,0.43043],[0.87222,0.92917],[0.06389,0.90694]]}}, K = 1200 / 595.28, W = 1200, H = 1697, calm = matchMedia('(prefers-reduced-motion:reduce)'), upright = matchMedia('(max-aspect-ratio:1/1)'), stack = matchMedia('(max-aspect-ratio:11/10)');
+const Q = {"wide":{"w":4000,"h":2500,"q":[[0.5222,0.14687],[0.8637,0.1969],[0.8366,0.97096],[0.42889,0.89552]]},"ink":[163,739,244,303],"tall":{"w":1300,"h":2600,"q":[[0.17767,0.41989],[0.87772,0.43043],[0.87222,0.92917],[0.06389,0.90694]]}}, K = 1200 / 595.28, W = 1200, H = 1697, calm = matchMedia('(prefers-reduced-motion:reduce)'), upright = matchMedia('(max-aspect-ratio:1/1)'), stack = matchMedia('(max-aspect-ratio:11/10)');
 const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), seg = (x, a, b) => cl((x - a) / (b - a)), ease = (t) => t * t * (3 - 2 * t), mix = (a, b, t) => a + (b - a) * t;
 if (matchMedia('(hover:hover) and (pointer:fine)').matches) R.classList.add('fine');
 const one = $('.one'), two = $('.two'), s1 = $('#s1'), s2 = $('#s2'), n = $('#n'), dock = $('#dock'), msg = $('#msg'), put = $('#put');

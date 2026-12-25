@@ -3,6 +3,7 @@
 
 1) find_quad  находит на фото углы листа;
 2) flatten    вырезает лист и выпрямляет (как будто снимали строго сверху);
+   unbend     распрямляет волну и загнутые углы самой бумаги по строкам и линиям таблиц;
 3) enhance    убирает тени и желтизну. Главное отличие от обычных сканеров: чёрный текст и ЦВЕТНЫЕ
               чернила обрабатываются отдельно, поэтому синяя мокрая печать остаётся синей, а не чернеет.
 """
@@ -216,6 +217,112 @@ def flatten(bgr, quad, rot=0, limit=3508):
     return out
 
 
+# ----------------------------------------------------------- мятый лист ----
+ROWS, COLS, SMOOTH, LIMITS = (12, 9, 0), (6, 9, 1), .0004, (24, 8, 3.5, 2)       # сколько волн, насколько плавных, и какие промахи терпим
+
+
+def _waves(x, y, w, h, n, m, first):
+    """Плавные волны по листу: cos(i·πx/w)·cos(j·πy/h). first=0: волна обязательно меняется вдоль x, first=1: вдоль y."""
+    cx, cy = np.cos(np.pi * np.outer(x, np.arange(n)) / w), np.cos(np.pi * np.outer(y, np.arange(m)) / h)
+    i, j = np.array([(i, j) for i in range(n) for j in range(m) if (i, j)[first] > 0]).T
+    return cx[:, i] * cy[:, j], (i * i + j * j).astype(float) ** 2
+
+
+def _fit(runs, w, h, n, m, first):
+    """Изгиб листа по строкам. runs: [(x, y, что должно быть одинаковым, линия ли это)] по одной строке или линии.
+    Возвращает (веса волн, наибольший сдвиг) или None. Строка, которая не ложится на общий изгиб (подпись, печать), не участвует."""
+    runs = [r for r in runs if len(r[0]) > 3]
+    if len(runs) < 4:
+        return None
+    x, y, v = (np.concatenate([r[i] for r in runs]).astype(float) for i in range(3))
+    N, who = len(runs), np.repeat(np.arange(len(runs)), [len(r[0]) for r in runs])
+    rule = np.array([r[3] for r in runs])[who]
+    A, hard = _waves(x, y, w, h, n, m, first)
+    good, stiff = np.ones(len(v), bool), np.diag(.02 + SMOOTH * hard) / 400
+    for limit in LIMITS:
+        num = np.maximum(np.bincount(who[good], minlength=N), 1)
+        mean = lambda q: np.bincount(who[good], q[good], minlength=N) / num
+        A0, v0 = A - np.stack([mean(A[:, k]) for k in range(A.shape[1])], 1)[who], v - mean(v)[who]
+        G = A0[good]
+        c = np.linalg.solve(G.T @ G + stiff * len(G), G.T @ v0[good])
+        off = np.abs(v0 - A0 @ c)
+        bad = np.array([np.median(off[who == k]) for k in range(N)]) > limit / 2
+        good = (off < np.where(rule, 2 * limit, limit)) & ~bad[who]
+        if good.sum() < 40:
+            return None
+    was, now = np.abs(v0[good]).mean(), off[good].mean()
+    if good.mean() < .5 or now > .85 * was:                     # строки ровнее не стали: это не волна
+        return None
+    return c, float(np.percentile(np.abs((A0 @ c)[good]), 99))
+
+
+def unbend(gray, color=None):
+    """Бумага лежала волной: строки и линии таблицы на снимке чуть изогнуты, и лист не собрать.
+    Изгиб находим по самим строкам и распрямляем. Ровный лист не трогаем. Возвращает (серый, цветной, наибольший сдвиг в точках)."""
+    import ocr as OCR
+    zoom = 3508 / max(gray.shape)                               # всё ниже считается на листе 300 точек на дюйм
+    work = gray if .97 < zoom < 1.03 else cv2.resize(gray, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_AREA if zoom < 1 else cv2.INTER_CUBIC)
+    zoom = work.shape[0] / gray.shape[0]
+    H, W = work.shape
+    ink = OCR._binary(work)[1]
+    n, _, st, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    st = st[1:]
+    ok = (st[:, 3] > 11) & (st[:, 3] < 80) & (st[:, 2] > 5) & (st[:, 2] < 2.2 * st[:, 3]) & (st[:, 4] > 30)
+    st = st[ok][np.argsort(st[ok][:, 0] + st[ok][:, 2] / 2)]
+    rows, cols = [], []
+    if len(st) > 40:
+        x, y, tall = st[:, 0] + st[:, 2] / 2, (st[:, 1] + st[:, 3]).astype(float), st[:, 3]
+        size, chain, k, ends = float(np.median(tall)), np.zeros(len(x), int), 0, np.zeros((2, len(x)))
+        for i in range(len(x)):                                 # буквы цепляются одна за другую вдоль строки, хвостики вниз пропускаем
+            near = np.where((ends[0, :k] > x[i] - 5 * size) & (np.abs(ends[1, :k] - y[i]) < max(3.0, .16 * size)))[0]
+            j = near[np.argmax(ends[0, near])] if len(near) else k
+            k += j == k
+            ends[:, j], chain[i] = (x[i], y[i]), j
+        for k in range(k):
+            m = chain == k
+            if m.sum() > 7 and np.ptp(x[m]) > 7 * size:
+                rows.append((x[m], y[m], y[m], False))
+    for axis, out in ((0, rows), (1, cols)):                    # линии таблицы: и лежачие, и стоячие. Загнутая линия идёт наискосок, поэтому ищем её чуть толще
+        turn = (lambda q: q) if axis == 0 else (lambda q: q.T)
+        thick = cv2.dilate(turn(ink), np.ones((3, 1), np.uint8))
+        q = cv2.morphologyEx(thick, cv2.MORPH_OPEN, np.ones((1, 41), np.uint8)) & turn(ink)
+        q = cv2.morphologyEx(q, cv2.MORPH_CLOSE, np.ones((1, 9), np.uint8))
+        n, lab, st, _ = cv2.connectedComponentsWithStats(q, connectivity=8)
+        for i in range(1, n):
+            a, b, long, thin, area = st[i]
+            if long < 220 or area / long > 9 or thin > 90:
+                continue
+            m = lab[b:b + thin, a:a + long] == i
+            s, pos = m.sum(axis=0), (m * np.arange(thin)[:, None]).sum(axis=0)
+            t = np.where((s > 0) & (s < 14))[0][8:-8:16]
+            u, v = t + a, pos[t] / s[t] + b
+            out.append((u, v, v, True) if axis == 0 else (v, u, v, True))
+    up, side = _fit(rows, W, H, *ROWS), _fit(cols, W, H, *COLS)
+    move = max(up[1] if up else 0, side[1] if side else 0)
+    if move < .9:
+        return gray, color, 0.0
+    gx, gy = (q.ravel() for q in np.meshgrid(np.arange(0, W + 32, 32, dtype=float), np.arange(0, H + 32, 32, dtype=float)))
+    dx, dy = np.zeros(len(gx)), np.zeros(len(gx))
+    for _ in range(4):                                          # сдвиг берём там, где точка лежит на снимке, а не там, куда она придёт
+        px, py = np.clip(gx + dx, 0, W), np.clip(gy + dy, 0, H)
+        dx = _waves(px, py, W, H, *COLS)[0] @ side[0] if side and side[1] > .5 else dx
+        dy = _waves(px, py, W, H, *ROWS)[0] @ up[0] if up and up[1] > .5 else dy
+    shape = (len(range(0, H + 32, 32)), len(range(0, W + 32, 32)))
+    grid = [(q.reshape(shape) / zoom).astype(np.float32) for q in (dx, dy)]
+    step, far = 32 / zoom, int(np.abs(dy).max() / zoom) + 4
+    H, W = gray.shape
+    out = [np.empty_like(gray), None if color is None else np.empty_like(color)]
+    for y0 in range(0, H, 256):                                 # полосами: карта сдвигов на весь лист весит 70 МБ
+        y1 = min(H, y0 + 256)
+        u, v = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(y0, y1, dtype=np.float32))
+        du, dv = (cv2.remap(g, u / step, v / step, cv2.INTER_LINEAR) for g in grid)
+        a, b = max(0, y0 - far), min(H, y1 + far)
+        for k, im in enumerate((gray, color)):
+            if im is not None:
+                out[k][y0:y1] = cv2.remap(im[a:b], u + du, v + dv - a, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    return out[0], out[1], round(move, 1)
+
+
 # -------------------------------------------------------------- очистка ----
 def _step(x, a, b):
     t = np.clip((x - a) / (b - a), 0, 1)
@@ -283,8 +390,12 @@ def _clean(bgr, light, bright, shade, unit, mode):
     return cv2.addWeighted(out, 1.35, blur, -0.35, 0)
 
 
-def process(bgr, quad, mode="color", rot=0, limit=3508):
-    out = enhance(flatten(bgr, quad, rot, limit), mode)
+def process(bgr, quad, mode="color", rot=0, limit=3508, straight=False):
+    """straight: распрямить и волну бумаги. Это лишняя секунда, поэтому только для готового листа, а не при каждом сдвиге угла."""
+    out = flatten(bgr, quad, rot, limit)
+    if straight:
+        out = unbend(cv2.cvtColor(out, cv2.COLOR_BGR2GRAY), out)[1]
+    out = enhance(out, mode)
     if mode != "photo":                        # тонкая кромка стола по краю листа
         e = max(2, int(max(out.shape[:2]) * 0.004))
         out[:e] = out[-e:] = 255

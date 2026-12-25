@@ -1,5 +1,5 @@
 /* Работа без интернета. Хранятся только файлы самой программы, документы сюда не попадают никогда. */
-const VERSION = '1.0 от 25.12.2026, e45d08', SHELL = 'belovik-shell-' + VERSION, ENGINE = 'belovik-engine';
+const VERSION = '1.0 от 25.12.2026, 4f7606', SHELL = 'belovik-shell-' + VERSION, ENGINE = 'belovik-engine';
 const PAGES = ['index.html', 'app.css', 'early.js', 'app.js', 'ui.js', 'scan.js', 'engine.js', 'store.js', 'worker.js', 'fonts/GolosText.ttf', 'files.json', 'manifest.webmanifest', 'icons/icon.svg', 'icons/192.png', 'icons/512.png', 'icons/mask.png', 'icons/apple.png', 'demo/invoice.pdf', 'demo/photo.jpg', 'licenses.html'];
 const root = new URL('./', self.location).pathname;
 let list = null, shared = null;

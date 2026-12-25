@@ -2286,7 +2286,7 @@ def scan_finish(req):
     made = []
     for i in ids:
         s = S.scans[i]
-        out = SC.process(cv2.imdecode(np.frombuffer(s["data"], np.uint8), cv2.IMREAD_COLOR), s["quad"], s["mode"], s["rot"])
+        out = SC.process(cv2.imdecode(np.frombuffer(s["data"], np.uint8), cv2.IMREAD_COLOR), s["quad"], s["mode"], s["rot"], straight=not s["ready"])
         made.append((SC.page_size(out), SC.jpeg(out)))
     with LOCK:
         if req.get("to") == "append" and S.doc is not None:

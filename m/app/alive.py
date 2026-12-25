@@ -14,6 +14,7 @@ import numpy as np
 import pymupdf as fitz
 
 import ocr as OCR
+from scanner import unbend
 
 DPI, UP, EM = 300, 6, 1000
 K = DPI / 72
@@ -49,91 +50,6 @@ def skew(ink):
         best = max((best + i * step for i in range(-4, 5)), key=sharp)
         step /= 3
     return best
-
-
-def _waves(x, y, w, h, n, m, first):
-    """Плавные волны по листу: cos(i·πx/w)·cos(j·πy/h). first=0: волна обязательно меняется вдоль x, first=1: вдоль y."""
-    cx, cy = np.cos(np.pi * np.outer(np.arange(n), x) / w), np.cos(np.pi * np.outer(np.arange(m), y) / h)
-    pick = [(i, j) for i in range(n) for j in range(m) if (i, j)[first] > 0]
-    return np.stack([cx[i] * cy[j] for i, j in pick], 1), np.array([(i * i + j * j) ** 2 for i, j in pick], float)
-
-
-def _fit(runs, w, h, n, m, first):
-    """Изгиб листа по строкам. runs: [(x, y, что должно быть одинаковым)] по одной строке или линии. Возвращает (веса волн, сдвиг у точек) или None."""
-    runs = [r for r in runs if len(r[0]) > 3]
-    if len(runs) < 4:
-        return None
-    x, y, v = (np.concatenate([r[i] for r in runs]).astype(float) for i in range(3))
-    who = np.repeat(np.arange(len(runs)), [len(r[0]) for r in runs])
-    A, hard = _waves(x, y, w, h, n, m, first)
-    good, c = np.ones(len(v), bool), None
-    for limit in (6, 3, 1.6, 1.2):
-        num = np.maximum(np.bincount(who[good], minlength=len(runs)), 1)
-        mean = lambda q: np.bincount(who[good], q[good], minlength=len(runs)) / num
-        A0, v0 = A - np.stack([mean(A[:, k]) for k in range(A.shape[1])], 1)[who], v - mean(v)[who]
-        G = A0[good]
-        c = np.linalg.solve(G.T @ G + np.diag(.02 + .004 * hard) * len(G) / 400, G.T @ v0[good])
-        good = np.abs(v0 - A0 @ c) < limit
-        if good.sum() < 40:
-            return None
-    bend = A0 @ c
-    return c, float(np.percentile(np.abs(bend[good]), 99)), float(np.abs(v0 - bend)[good].mean())
-
-
-def flatten(gray, color=None):
-    """Бумага лежала волной: строки и линии таблицы на снимке чуть изогнуты, и лист не собрать.
-    Изгиб находим по самим строкам и распрямляем. Ровный лист не трогаем. Возвращает (серый, цветной, наибольший сдвиг в точках)."""
-    H, W = gray.shape
-    ink = OCR._binary(gray)[1]
-    n, _, st, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
-    st = st[1:]
-    ok = (st[:, 3] > 11) & (st[:, 3] < 80) & (st[:, 2] > 5) & (st[:, 2] < 2.2 * st[:, 3]) & (st[:, 4] > 30)
-    st = st[ok][np.argsort(st[ok][:, 0] + st[ok][:, 2] / 2)]
-    rows, cols = [], []
-    if len(st) > 40:
-        x, y, tall = st[:, 0] + st[:, 2] / 2, (st[:, 1] + st[:, 3]).astype(float), st[:, 3]
-        size, chain, k, ends = float(np.median(tall)), np.zeros(len(x), int), 0, np.zeros((2, len(x)))
-        for i in range(len(x)):                                 # буквы цепляются одна за другую вдоль строки, хвостики вниз пропускаем
-            near = np.where((ends[0, :k] > x[i] - 5 * size) & (np.abs(ends[1, :k] - y[i]) < max(3.0, .16 * size)))[0]
-            j = near[np.argmax(ends[0, near])] if len(near) else k
-            k += j == k
-            ends[:, j], chain[i] = (x[i], y[i]), j
-        for k in range(k):
-            m = chain == k
-            if m.sum() > 7 and np.ptp(x[m]) > 7 * size:
-                rows.append((x[m], y[m], y[m]))
-    for line, out, axis in ((np.ones((1, 61), np.uint8), rows, 0), (np.ones((61, 1), np.uint8), cols, 1)):       # линии таблицы: и лежачие, и стоячие
-        q = cv2.morphologyEx(ink, cv2.MORPH_OPEN, line)
-        n, lab, st, _ = cv2.connectedComponentsWithStats(q, connectivity=8)
-        for i in range(1, n):
-            a, b, bw, bh, area = st[i]
-            long, thin = (bw, bh) if axis == 0 else (bh, bw)
-            if long < 220 or area / long > 9 or thin > 60:
-                continue
-            m = lab[b:b + bh, a:a + bw] == i
-            m = m if axis == 0 else m.T
-            s, pos = m.sum(axis=0), (m * np.arange(m.shape[0])[:, None]).sum(axis=0)
-            t = np.where(s > 0)[0][8:-8:16]
-            u, v = t + (a if axis == 0 else b), pos[t] / s[t] + (b if axis == 0 else a)
-            out.append((u, v, v) if axis == 0 else (v, u, v))
-    up, side = _fit(rows, W, H, 8, 6, 0), _fit(cols, W, H, 4, 7, 1)
-    move = max(up[1] if up else 0, side[1] if side else 0)
-    if move < .9:
-        return gray, color, 0.0
-    gx, gy = np.meshgrid(np.arange(0, W + 32, 32, dtype=float), np.arange(0, H + 32, 32, dtype=float))
-    grid = []
-    for f, size in ((side, (4, 7, 1)), (up, (8, 6, 0))):
-        grid.append((_waves(np.clip(gx, 0, W).ravel(), np.clip(gy, 0, H).ravel(), W, H, *size)[0] @ f[0]).reshape(gx.shape).astype(np.float32) if f and f[1] > .5 else np.zeros(gx.shape, np.float32))
-    out = [np.empty_like(gray), None if color is None else np.empty_like(color)]
-    for y0 in range(0, H, 256):                                 # полосами: карта сдвигов на весь лист весит 70 МБ
-        y1 = min(H, y0 + 256)
-        u, v = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(y0, y1, dtype=np.float32))
-        dx, dy = (cv2.remap(g, u / 32, v / 32, cv2.INTER_LINEAR) for g in grid)
-        a, b = max(0, y0 - 80), min(H, y1 + 80)
-        for k, im in enumerate((gray, color)):
-            if im is not None:
-                out[k][y0:y1] = cv2.remap(im[a:b], u + dx, v + dy - a, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
-    return out[0], out[1], round(move, 1)
 
 
 class Ruler:
@@ -275,7 +191,7 @@ def vote(group, size):
 
 
 PRINTED = {}
-FAR, SAG, LEAN = .0015, .012, -.01                              # далеко от рисунка (доля кегля²), прогиб дуги у «й» (доля кегля), перевес чужого образца
+FAR, SAG, LEAN, WIDE = .0015, .012, -.01, .95                              # далеко от рисунка (доля кегля²), прогиб дуги у «й» (доля кегля), перевес чужого образца
 
 
 def printed(path, ch, em, size):
@@ -295,6 +211,32 @@ def printed(path, ch, em, size):
         q = q.ravel() - q.mean()
         PRINTED[k] = q / max(float(np.sqrt((q * q).sum())), 1e-6)
     return PRINTED[k]
+
+
+def crowd(face, ch, path, em, size):
+    """Насколько самая близкая из чужих печатных букв ближе своей (двойники и другой рост той же буквы не в счёт).
+    Алфавит рисуется один раз на шрифт и мелко: в телефоне и время, и память на счету."""
+    from PIL import Image, ImageDraw, ImageFont
+    kind, c = "0" if ch.isdigit() else "a" if ch < "\u0400" else "а", size // 4
+    k = (path, kind, round(em), -size)
+    if k not in PRINTED:
+        f, map_, rows, names = ImageFont.truetype(path, max(8, round(em * UP / 4))), Ruler(path).map, [], []
+        for o in SPARE:
+            if not o.isalnum() or kind != ("0" if o.isdigit() else "a" if o < "\u0400" else "а") or ord(o) not in map_:
+                continue
+            im = Image.new("L", (c, c)); ImageDraw.Draw(im).text((c // 2, c // 2), o, font=f, fill=255, anchor="mm")
+            q = np.asarray(im, np.float32); t = max(float(q.sum()), 1e-6)
+            cx, cy = float(q.sum(0) @ np.arange(c)) / t, float(q.sum(1) @ np.arange(c)) / t
+            q = cv2.GaussianBlur(cv2.warpAffine(q, np.float32([[1, 0, size / 8 - .5 - cx], [0, 1, size / 8 - .5 - cy]]), (c, c)), (0, 0), UP * .175).ravel()
+            q -= q.mean(); rows.append(q / max(float(np.sqrt(q @ q)), 1e-6)); names.append(o)
+        PRINTED[k] = names, np.stack(rows) if rows else np.zeros((0, c * c), np.float32)
+    names, sheet = PRINTED[k]
+    n = size // 2
+    q = cv2.resize(face.reshape(n, n), (c, c), interpolation=cv2.INTER_AREA).ravel()
+    like = sheet @ (q / max(float(np.sqrt(q @ q)), 1e-6))
+    mine = {ch.translate(TWINS).lower(), ch.lower()}
+    own = max((float(v) for o, v in zip(names, like) if o == ch), default=None)
+    return -1.0 if own is None else max((float(v) for o, v in zip(names, like) if o.translate(TWINS).lower() not in mine), default=-1.0) - own
 
 
 def stencil(path, ch, em, size):
@@ -354,7 +296,7 @@ def witness(group, flat, size, look_of, glued, mean):
         lean = small @ own - (small @ np.stack([printed(path, o, em, size[k]) for o in rare], 1)).max(axis=1) if rare else np.ones(len(both))
         for i, (L, a, b) in enumerate(zip(both, like, foe)):
             gap = float(a - b)
-            if lean[i] < LEAN and mark >= 0:                    # сама группа похожа на свой образец, а эта буква на чужой
+            if lean[i] < min(mark, 0) + (LEAN if len(ls) > 5 or mark < 0 else LEAN / 2.5):       # буква ближе к чужому образцу, чем вся её группа. Где букв мало, хватает и меньшего
                 gap = -1.0
             if near and gap < .012:                             # почти поровну похожа на свою группу и на соперницу: спросим печатный образец соперницы
                 o = foes[int(np.argmax([small[i] @ q for q in near]))]
@@ -363,6 +305,10 @@ def witness(group, flat, size, look_of, glued, mean):
             if -.05 < gap < -.005:                              # спор на волосок: решает печатный образец именно для этой буквы
                 o = foes[int(np.argmax([small[i] @ q for q in near]))]
                 gap = max(gap, 0.0) if float(small[i] @ own) > float(small[i] @ printed(path, o, em, size[k])) + .01 else gap
+            if gap > -1 and (a < WIDE or len(ls) < 3) and crowd(small[i], ch, path, em, size[k]) > .02:
+                gap = -1.0                                      # на своих похожа слабо (или своих нет), а печатный образец совсем другой буквы ближе
+            if len(ls) == 2 and a < .93 and mark < .15 and ch.isalnum():       # букв две, и они разные
+                gap = -1.0
             if ch in "шШиИ" and tail(L) > .0006 * em * em:       # «щ» и «ц» отличаются одним хвостиком, на общем рисунке он почти не виден
                 gap = -1.0
             if ch in "йӣӯўЙӢӮЎ":                                 # дуга или чёрточка сверху: разница в несколько точек, смотрим прямо на неё
@@ -634,6 +580,25 @@ def make_font(glyphs, name, em_px, like):
     return b.getvalue()
 
 
+def faint(cov, h):
+    """Линия местами бледная: тёмный кусок уже найден, а продолжение осталось бы точками фото с дырками.
+    Дотягиваем по бледным чернилам, если над и под линией чисто. Совсем бледную полосу (складка, тень) не трогаем."""
+    pale = cv2.dilate((cov > .12).astype(np.uint8), np.ones((3, 1), np.uint8))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(cv2.morphologyEx(pale, cv2.MORPH_OPEN, np.ones((1, 61), np.uint8)))
+    h = h.copy()
+    for i in range(1, n):
+        x, y, w, t, a = st[i]
+        if w < 200 or t > 14 or a > 9 * w or y < 8:
+            continue
+        own = lab[y:y + t, x:x + w] == i
+        new = ~((h[y:y + t, x:x + w] > 0) & own).any(axis=0)
+        if 8 < new.sum() < .8 * w:
+            side = np.maximum(cov[y - 7:y - 2, x:x + w].max(axis=0), cov[y + t + 2:y + t + 7, x:x + w].max(axis=0, initial=0))
+            if (side[new] < .15).mean() > .85:
+                h[y:y + t, x:x + w][own] = 255
+    return h
+
+
 def rules(cov, h, v):
     """Линии таблиц: настоящие прямые. Толщина по сумме чернил."""
     out = []
@@ -714,7 +679,7 @@ def look(gray, color=None, style=None):
         m = cv2.getRotationMatrix2D((w / 2, h / 2), ang, 1)
         turn = lambda im: cv2.warpAffine(im, m, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
         gray, color = turn(gray), None if color is None else turn(color)
-    gray, color, bend = flatten(gray, color)
+    gray, color, bend = unbend(gray, color)
     cov, ink = coverage(gray)
     tint = np.zeros(gray.shape, bool)
     if color is not None:                                       # печать и подпись: цветные чернила отдельно
@@ -950,6 +915,7 @@ def compose(R, said=None):
     R["paper"] = np.percentile(pic[::9, ::9].reshape(-1, 3), 70, axis=0)
     cov[R["tint"]], ink[R["tint"]] = 0, 0
     h, v = OCR._rules(ink)
+    h, v = faint(cov, h), faint(cov.T, v.T).T
     strokes, shade = rules(cov, h, v), fills(R, h, v)
     text = cov.copy()
     text[(h | v) > 0] = 0
