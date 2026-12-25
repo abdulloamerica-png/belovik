@@ -22,13 +22,23 @@ def available():
     return all(os.path.exists(os.path.join(TESSDATA, k + ".traineddata")) for k in LANGS.split("+"))
 
 
+def bands(f, *a, dtype, edge=0, step=256):
+    """f(*a) для картинок во весь лист, но полосами: промежуточные копии не занимают сотни мегабайт (важно на телефоне).
+    edge: сколько соседних строк нужно f сверху и снизу (для расширения пятен)."""
+    h, out = a[0].shape[0], np.empty(a[0].shape[:2], dtype)
+    for y in range(0, h, step):
+        s = max(0, y - edge)
+        out[y:y + step] = f(*[q[s:y + step + edge] for q in a])[y - s:y - s + step]
+    return out
+
+
 def _binary(gray):
     """Чернила = 255. Порог местный: выдерживает тени и серую бумагу."""
     k = int(8 * MM) | 1
     bg = cv2.medianBlur(cv2.resize(gray, None, fx=.25, fy=.25, interpolation=cv2.INTER_AREA), min(k // 4 | 1, 255))
     bg = cv2.resize(bg, (gray.shape[1], gray.shape[0]), interpolation=cv2.INTER_LINEAR)
     bg = np.maximum(bg, np.uint8(.55 * np.percentile(gray[::8, ::8], 85)))      # темнее этого уже не тень, а краска
-    flat = np.clip(gray.astype(np.float32) / np.maximum(bg, 1) * 255, 0, 255).astype(np.uint8)
+    flat = bands(lambda g, b: np.clip(g.astype(np.float32) / np.maximum(b, 1) * 255, 0, 255), gray, bg, dtype=np.uint8)
     t, _ = cv2.threshold(flat, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     t = min(max(t, 110), 205)
     return flat, (flat < t).astype(np.uint8) * 255

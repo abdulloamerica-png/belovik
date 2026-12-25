@@ -315,7 +315,7 @@ body.moving .thumb:not(.lift) { transition: transform .16s var(--ease); }
 .review { position: absolute; right: 24px; top: 40px; width: 300px; max-height: calc(100% - 130px); display: none; flex-direction: column; background: #fff; border-radius: 16px; box-shadow: var(--float); z-index: 13; animation: come .2s var(--ease); }
 body.scan-edit #secMove { display: none !important; }
 body.moving .thumb .tb { display: none; }
-body.reviewing .review { display: flex; }
+body.reviewing .review:not(.live) { display: flex; }
 body.reviewing.is-editing .review { display: none; }
 body.reviewing:not(.is-editing) .panel { display: none; }
 body.reviewing { --gutter: 340px; }

@@ -51,6 +51,16 @@ def _texts(spans, box):
     return got
 
 
+def _still(old, new):
+    """Те же строки, на том же месте, того же вида: их не трогали, это поверх легла подпись или картинка."""
+    def key(s):
+        return s["text"], round(s["bbox"][1]), round(s["bbox"][0])
+    old, new = sorted(old, key=key), sorted(new, key=key)
+    return len(old) == len(new) and all(
+        a["text"] == b["text"] and max(abs(x - y) for x, y in zip(a["bbox"], b["bbox"])) < .3
+        and all(a.get(k) == b.get(k) for k in ("size", "bold", "italic", "color")) for a, b in zip(old, new))
+
+
 def changes(orig, now, spans_old, spans_new):
     """Список изменений по страницам. spans_old(page, n) и spans_new(page, n) отдают строки страницы."""
     was = {p.xref: p.number for p in orig}
@@ -103,9 +113,10 @@ def changes(orig, now, spans_old, spans_new):
                 continue
             o, w = q["o"], q["n"]
             it = {"page": n, "bbox": [round(v, 1) for v in q["r"]]}
-            if q.get("moved") or (o and o == w):
+            over = o and o == w and not q.get("moved") and _still(q["old"], q["new"])
+            if q.get("moved") or (o and o == w and not over):
                 it.update(kind="move", title="Сдвинуто или другой вид", old="", new=w)
-            elif o and w:
+            elif o and w and not over:
                 i, j, _ = ST.split_change(o, w)
                 ow, ww = o.split(), w.split()
                 it.update(kind="text", title="Заменён текст", old=" ".join(ow[i:len(ow) - j]), new=" ".join(ww[i:len(ww) - j]))
@@ -115,9 +126,9 @@ def changes(orig, now, spans_old, spans_new):
                     it["title"] = "Дописан текст"
                 elif not it["new"]:
                     it["title"] = "Убран текст"
-            elif w:
+            elif w and not over:
                 it.update(kind="add", title="Добавлен текст", old="", new=w)
-            elif o:
+            elif o and not over:
                 it.update(kind="del", title="Удалён текст", old=o, new="")
             else:
                 k = DPI / 72

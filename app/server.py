@@ -56,7 +56,7 @@ FAMILY_RULES = [
     ("narrow", "arialn"), ("timesnewroman", "times"), ("times", "times"), ("roman", "times"),
     ("georgia", "times"), ("cambria", "times"), ("garamond", "times"), ("bookantiqua", "times"),
     ("calibri", "calibri"), ("courier", "courier"), ("consolas", "courier"), ("mono", "courier"),
-    ("verdana", "verdana"), ("tahoma", "tahoma"), ("segoe", "segoe"),
+    ("verdana", "verdana"), ("tahoma", "tahoma"), ("segoe", "segoe"), ("carlito", "calibri"),
     ("impact", "impact"), ("arialblack", "arialblack"), ("bahnschrift", "bahnschrift"),
 ]
 _font_cache = {}
@@ -74,6 +74,57 @@ def guess_family(name):
     if "serif" in n and "sans" not in n:
         return "times"
     return "arial"
+
+
+def span_style(s):
+    """Семейство, жирность и наклон куска текста: по имени шрифта и по пометкам в файле."""
+    name = clean_font_name(s["font"])
+    low = name.lower()
+    return (guess_family(name), bool(s["flags"] & 16) or any(k in low for k in ("bold", "black", "heavy", "semibold", "demi")),
+            bool(s["flags"] & 2) or "italic" in low or "oblique" in low)
+
+
+_spare = None
+
+
+def spare_fonts():
+    """Имена свободных шрифтов, которые в телефоне стоят вместо Arial, Times и Calibri. На Windows список пустой."""
+    global _spare
+    if _spare is None:
+        _spare = set()
+        for fam in ("arial", "times", "calibri", "courier"):
+            for b, i in itertools.product((False, True), repeat=2):
+                p = font_path(fam, b, i)
+                name = get_font(p).name.replace(" ", "") if os.path.exists(p) else fam
+                if fam[:5] not in name.lower():
+                    _spare.add(name)
+    return _spare
+
+
+def join_spare(spans):
+    """Буква из запасного шрифта называется иначе, чем шрифт файла, и строка распадается: «Сумма, 46» + «9». Собираем её обратно."""
+    ours = spare_fonts()
+    if not ours or len(spans) < 2:
+        return spans
+    names = {n.replace("-", "").removesuffix("Regular") for n in ours}
+    mine = lambda s: clean_font_name(s["font"]).replace(" ", "").replace("-", "").removesuffix("Regular") in names
+    out, last = [dict(spans[0])], mine(spans[0])            # last: последний присоединённый кусок наш
+    for s in spans[1:]:
+        q, own = out[-1], mine(s)
+        if (q["chars"] and s["chars"] and last != own and span_style(q) == span_style(s) and s["color"] == q["color"]
+                and abs(s["size"] - q["size"]) < .06):
+            a, b = q["chars"][-1], s["chars"][0]
+            turn = abs(a["bbox"][2] - a["bbox"][0]) < 1e-6
+            room = lambda c, d: d["bbox"][0] - c["bbox"][2]
+            word = [[c for c in k["chars"] if not c["c"].isspace()] for k in (q, s)]
+            wide = _median([room(c, d) for k in word for c, d in zip(k, k[1:])] or [0])     # разрядка этой же строки
+            if not turn and abs(a["origin"][1] - b["origin"][1]) < .1 and -.3 * s["size"] < room(a, b) < .12 * s["size"] + min(max(wide, 0), .5 * s["size"]):
+                out[-1] = {**q, "font": s["font"] if mine(q) else q["font"], "chars": q["chars"] + s["chars"], "ascender": max(q.get("ascender", .9), s.get("ascender", .9))}
+                last = own
+                continue
+        out.append(dict(s))
+        last = own
+    return out
 
 
 def font_path(family, bold, italic):
@@ -656,7 +707,7 @@ def page_spans(page):
         for l in b["lines"]:
             ddx, ddy = _vec(R, *l["dir"])
             horiz = abs(ddx - 1) < 1e-3 and abs(ddy) < 1e-3
-            for s in l["spans"]:
+            for s in join_spare(l["spans"]):
                 chars = s["chars"]
                 i, j = 0, len(chars)
                 while i < j and chars[i]["c"].isspace():
@@ -667,11 +718,8 @@ def page_spans(page):
                     continue
                 cs = chars[i:j]
                 fname = clean_font_name(s["font"])
-                low = fname.lower()
                 size = s["size"]
-                family = guess_family(fname)
-                bold = bool(s["flags"] & 16) or any(k in low for k in ("bold", "black", "heavy", "semibold", "demi"))
-                italic = bool(s["flags"] & 2) or "italic" in low or "oblique" in low
+                family, bold, italic = span_style(s)
                 disp = []
                 for c in cs:
                     o = fitz.Point(c["origin"]) * R
@@ -2238,7 +2286,7 @@ def scan_finish(req):
     made = []
     for i in ids:
         s = S.scans[i]
-        out = SC.process(cv2.imdecode(np.frombuffer(s["data"], np.uint8), cv2.IMREAD_COLOR), s["quad"], s["mode"], s["rot"])
+        out = SC.process(cv2.imdecode(np.frombuffer(s["data"], np.uint8), cv2.IMREAD_COLOR), s["quad"], s["mode"], s["rot"], straight=not s["ready"])
         made.append((SC.page_size(out), SC.jpeg(out)))
     with LOCK:
         if req.get("to") == "append" and S.doc is not None:
