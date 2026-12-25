@@ -195,6 +195,7 @@ class State:
         self.last_ping = 0.0
         self.bye_at = 0.0
         self.alive = None                 # последний «живой» лист: папка работы и отпечаток вида
+        self.lives = {}                   # собранные заново листы: номер объекта -> (номер прежнего листа, лист сразу после сборки)
         self.ocr = {}                     # прочитанные сканы: номер объекта страницы -> строки
         self.orig = None                  # файл как был при открытии (для «что изменено»)
         self.pages = {}                   # открытые окна: номер страницы и время последнего сигнала
@@ -328,7 +329,7 @@ def load_bytes(data, name, path=None, password=None):
         except Exception:  # noqa: BLE001
             S.signed = False
         S.pending = S.suggest = None
-        S.ocr = {}
+        S.ocr, S.lives = {}, {}
         S.orig = d.tobytes()
     if path:
         remember_recent(path)
@@ -1632,16 +1633,24 @@ def _alive_run(job):
         return json.load(f)
 
 
+def live_of(page):
+    """(номер прежнего листа, лист сразу после сборки), если лист собран «Живым сканом». После отмены тот же номер объекта
+    может достаться другой странице, поэтому смотрим и на шрифт."""
+    return S.lives.get(page.xref) if any("BelovikSkan" in f[3] for f in page.get_fonts()) else None
+
+
 def _alive_put(n, job, doc_id, mark, msg):
     """Ставит собранный лист на место прежнего (отменяется одной кнопкой)."""
     with LOCK:
         doc = need_doc()
         if S.doc_id != doc_id or n >= doc.page_count or _stamp_of(doc[n]) != mark:
             raise UserError("Пока лист собирался, он изменился. Ваши правки на месте, оживление не применено.")
-        backup = doc.tobytes()
+        backup, first = doc.tobytes(), (live_of(doc[n]) or (doc[n].xref,))[0]
         with fitz.open(os.path.join(job, "page.pdf")) as new:
             doc.insert_pdf(new, start_at=n)
+            made = new.tobytes()
         doc.delete_page(n + 1)
+        S.lives[doc[n].xref] = (first, made)
         S.alive = {"job": job, "doc": doc_id, "mark": _stamp_of(doc[n])}
         return structural(backup, msg, n)
 
@@ -2321,15 +2330,19 @@ def review():
         d = need_doc()
         o = orig_doc()
         first = {x: [ln for ln in v["lines"] if not ln.get("edited")] for x, v in S.ocr.items()}
+        made = {p.xref: fitz.open("pdf", live_of(p)[1]) for p in d if live_of(p)}
+
+        def live(p):
+            return (S.lives[p.xref][0], made[p.xref][0]) if p.xref in made else None
 
         def old(p, n):
-            return page_spans(p) + [{"text": ln["text"], "bbox": ln["box"]} for ln in first.get(p.xref, [])]
+            return page_spans(p) if d[n].xref in made else page_spans(p) + [{"text": ln["text"], "bbox": ln["box"]} for ln in first.get(p.xref, [])]
 
         def new(p, n):
             spans, scan = seen_spans(p)
             return spans + scan
 
-        ch = CH.changes(o, d, old, new)
+        ch = CH.changes(o, d, old, new, live)
         ok, bad = [], []
         for n in range(min(d.page_count, 60)):
             r = CH.sums(new(d[n], n))
@@ -2494,8 +2507,8 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     page = need_doc()[int(q["n"])]
                     if q.get("was"):                                  # страница, какой она была при открытии
-                        o = orig_doc()
-                        page = next((p for p in o if p.xref == page.xref), None)
+                        o, first = orig_doc(), (live_of(page) or (page.xref,))[0]
+                        page = next((p for p in o if p.xref == first), None)
                         if page is None:
                             raise UserError("Этой страницы в исходном файле не было.")
                     s = min(max(float(q.get("s", 1.5)), 0.1), 6)

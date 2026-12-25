@@ -61,18 +61,23 @@ def _still(old, new):
         and all(a.get(k) == b.get(k) for k in ("size", "bold", "italic", "color")) for a, b in zip(old, new))
 
 
-def changes(orig, now, spans_old, spans_new):
-    """Список изменений по страницам. spans_old(page, n) и spans_new(page, n) отдают строки страницы."""
+def changes(orig, now, spans_old, spans_new, live=lambda page: None):
+    """Список изменений по страницам. spans_old(page, n) и spans_new(page, n) отдают строки страницы.
+    live(page): если лист собран «Живым сканом», (номер объекта прежнего листа, лист сразу после сборки). Это тот же лист, а не новый."""
     was = {p.xref: p.number for p in orig}
     out = []
     alive = set()
     for n in range(now.page_count):
         page = now[n]
-        if page.xref not in was:
+        born = live(page)
+        first = born[0] if born else page.xref
+        if first not in was:
             out.append({"page": n, "kind": "page", "title": "Новая страница", "bbox": None})
             continue
-        alive.add(page.xref)
-        old = orig[was[page.xref]]
+        alive.add(first)
+        if born:
+            out.append({"page": n, "kind": "live", "title": "Лист собран заново «Живым сканом»", "bbox": None})
+        old = born[1] if born else orig[was[first]]             # правки на ожившем листе ищем против него самого, а не против фото
         if same_page(old, page):
             continue
         if old.rotation != page.rotation:

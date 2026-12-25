@@ -58,7 +58,7 @@ function paintReview() {
     s2.append(c);
   }
   changes.forEach((it) => {
-    const d = h('div', 'rv ' + it.kind);
+    const d = h('div', 'rv');
     if (it.old || it.new) {
       if (it.old) d.append(h('del', '', it.old));
       if (it.new) d.append(h('ins', '', it.new));
@@ -105,12 +105,13 @@ async function fixSum(it) {
 }
 
 /* шторка «было и стало» поверх листа */
+const shown = (c) => c.bbox || c.kind === 'live';      // что можно сравнить: место на листе или весь лист, собранный «Живым сканом»
 function setCompare(on, keep) {      // keep: листы перерисованы (масштаб), шторка и место остаются
   rev.cmp = on; document.body.classList.toggle('comparing', on);
   document.querySelectorAll('.was').forEach((w) => w.remove());
   if (!on || !rev.data) return;
   if (!keep) $('#pages').style.setProperty('--cmp', '50%');
-  const pages = [...new Set(rev.data.changes.filter((c) => c.bbox).map((c) => c.page))];
+  const pages = [...new Set(rev.data.changes.filter(shown).map((c) => c.page))];
   pages.forEach((n) => {
     const el = st.pageEls[n]; if (!el) return;
     const w = h('div', 'was'), im = new Image(), bar = h('div', 'cmpbar');
@@ -125,7 +126,7 @@ function setCompare(on, keep) {      // keep: листы перерисован�
     });
     w.append(im, bar); el.append(w);
   });
-  const first = !keep && rev.data.changes.find((c) => c.bbox); if (first) goTo(first);
+  const first = !keep && rev.data.changes.find(shown); if (first) goTo(first);
 }
 $('#bCheck').onclick = () => (rev.on ? closeReview() : openReview());
 $('#rvClose').onclick = closeReview;
