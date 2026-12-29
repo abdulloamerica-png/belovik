@@ -1199,8 +1199,12 @@ def move_text(req):
         if not items or abs(dx) + abs(dy) < 0.01:
             return {"info": info(), "msg": "Без изменений."}
         backup, foreign = d.tobytes(), 0
+        scans = [scan_line(n, int(it["line"]))[1] for it in items if it.get("line") is not None]
         try:
+            taken = lift_scan(n, scans, dx, dy)                 # сначала снять с листа все строки скана, потом класть: иначе соседняя сотрётся
             for it in items:
+                if it.get("line") is not None:
+                    continue
                 page = S.doc[n]
                 sp, _ = find_span(page, it["origin"], it["text"])
                 if not sp["editable"]:
@@ -1225,6 +1229,7 @@ def move_text(req):
                                sp["italic"], sp["size"], sp["color"], sp["L"], sp["W"] if sp["just"] else 0.0)
                     foreign += 1
                 fit_underline(n, S.doc[n], sp, sp["bbox"][0] + dx, sp["bbox"][2] + dx, dy)
+            put_scan(n, taken, dx, dy)
         except Exception:
             reopen(backup)
             raise
@@ -1729,6 +1734,12 @@ def _cut(b):
     return slice(max(0, y0), y1 + 1), slice(max(0, x0), x1 + 1)
 
 
+def on_sheet(page, moved):
+    """Лежит ли сдвинутая строка на листе отдельным куском. После отмены номер куска мог достаться другому, поэтому сверяем и сам кусок."""
+    now = set(page.get_contents())
+    return all(x in now and page.parent.xref_stream(x) == v for x, v in moved["parts"].items())
+
+
 def scan_spans(page, native=()):
     """Прочитанные строки, которые на странице до сих пор на месте (не стёрты и не закрыты правкой)."""
     import numpy as np
@@ -1736,7 +1747,7 @@ def scan_spans(page, native=()):
     if not o:
         return []
     now = _gray(page, CUT)
-    out = []
+    out, seen = [], {}
     for i, ln in enumerate(o["lines"]):
         x0, y0, x1, y1 = ln["box"]
         cut = now[_cut(ln["box"])]
@@ -1745,10 +1756,17 @@ def scan_spans(page, native=()):
         r = fitz.Rect(ln["box"])
         if not ln.get("edited") and sum((r & fitz.Rect(q["bbox"])).get_area() for q in native if q["text"].strip()) > .8 * r.get_area():
             continue                                            # строка целиком настоящий текст: его правим родным шрифтом
+        key = (ln["text"], *(round(v) for v in ln["box"]))      # отменили и сделали то же снова: записи две, строка на листе одна
+        rank = 2 if ln.get("moved") and on_sheet(page, ln["moved"]) else 0 if ln.get("moved") else 1
+        if key in seen:
+            if rank < seen[key][0]:
+                continue
+            out.remove(seen[key][1])
         size = round(max(4, (y1 - y0) * 1.12), 1)
         out.append({"id": 100000 + i, "text": ln["text"], "bbox": ln["box"], "origin": [x0, round(y1 - .2 * (y1 - y0), 2)],
                     "L": 0, "W": 0, "just": False, "size": size, "font": "", "family": "times", "bold": False, "italic": False,
                     "color": "#000000", "asc": .9, "editable": True, "scan": True, "line": i, "edited": bool(ln.get("edited"))})
+        seen[key] = rank, out[-1]
     return out
 
 
@@ -1938,6 +1956,90 @@ def edit_scan(req):
             S.ocr[page.xref]["lines"].append({"text": new, "words": ws, "box": box, "stop": ln.get("stop"), "start": ln.get("start"), "edited": True,
                                               "style": {**stl, "hscale": hs}, "cut": _gray(page, CUT)[_cut(box)].copy()})
         return {"info": info(), "msg": ("Готово. Строка на скане исправлена." if new else "Готово. Строка стёрта.") + note}
+
+
+# ------------------------------------------------- сдвиг строк скана ----
+def lift_scan(n, lines, dx, dy):
+    """Снимает строки скана с листа: точки букв остаются как на фото, бумага между ними становится прозрачной.
+    Место под ними закрашивается цветом бумаги. Возвращает [(строка, рамка, картинка)]."""
+    import numpy as np
+    import cv2
+    out = []
+    page = S.doc[n]
+    for ln in lines:
+        r = fitz.Rect(ln["box"]) + (dx, dy, dx, dy)
+        if (r & page.rect).get_area() < 0.3 * r.get_area():
+            raise UserError("Так строка уйдёт за край листа.")
+    fresh = []
+    for ln in lines:                                            # строку уже двигали: убираем её с листа целиком, под ней всё цело
+        m = ln.get("moved")
+        if m and on_sheet(page, m):
+            for x in m["parts"]:
+                S.doc.update_stream(x, b" ")
+        else:
+            fresh.append(ln)
+    page = S.doc[n]
+    marks = []
+    for ln in lines:
+        r = (fitz.Rect(ln["box"]) + (-.6, -.5, .8, .5)) & page.rect
+        if ln.get("moved"):                                     # точки берём те же, что и в первый раз: от повторных сдвигов буквы не мылятся
+            q = ln["moved"]
+            out.append((ln, fitz.Rect(q["rect"]), q["png"]))
+        else:
+            bg, ink = paper_and_ink(page, fitz.Rect(ln["box"]))
+            px = page.get_pixmap(matrix=fitz.Matrix(400 / 72, 400 / 72), clip=r, alpha=False)
+            a = np.frombuffer(px.samples, np.uint8).reshape(px.height, px.width, px.n)[:, :, :3].astype(np.float32) / 255
+            b = np.array(bg, np.float32)
+            dark = sum(hex_to_rgb(ink)) < sum(bg)
+            k = ((b - a) / np.maximum(b, .05) if dark else (a - b) / np.maximum(1 - b, .05)).max(axis=2)
+            k = np.clip((k - .1) / .9, 0, 1)[:, :, None]            # .1: зерно бумаги с собой не берём
+            c = np.clip(np.where(k > 0, (a - (1 - k) * b) / np.maximum(k, .02), 0 if dark else 1), 0, 1)
+            ok, png = cv2.imencode(".png", (np.dstack([c[:, :, ::-1], k]) * 255).round().astype(np.uint8))
+            out.append((ln, fitz.Rect(px.irect) * (72 / 400), png.tobytes()))
+        if ln in fresh:
+            marks.append((r, ln["box"], paper_and_ink(page, fitz.Rect(ln["box"]))[0]))
+    for r, (x0, y0, x1, y1), bg in marks:
+        page = S.doc[n]
+        page.add_redact_annot(r * page.derotation_matrix, fill=bg, cross_out=False)
+        page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_PIXELS, graphics=fitz.PDF_REDACT_LINE_ART_NONE, text=fitz.PDF_REDACT_TEXT_NONE)
+        m, q = (y0 + y1) / 2, .12 * (y1 - y0)                   # невидимый слой и прежняя правка: узкой полосой, чтобы не задеть соседей
+        page = S.doc[n]
+        page.add_redact_annot(fitz.Rect(r.x0 + .3, m - q, r.x1 - .3, m + q) * page.derotation_matrix, fill=False, cross_out=False)
+        page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE, text=fitz.PDF_REDACT_TEXT_REMOVE)
+    return out
+
+
+def put_scan(n, taken, dx, dy):
+    """Кладёт снятые строки на новое место и запоминает их: дальше их можно править и двигать снова."""
+    if not taken:
+        return
+    page = S.doc[n]
+    lines, new = S.ocr[page.xref]["lines"], []
+    layer = len(page_chars(page)) > sum(len(q["chars"]) for q in page_spans(page))          # под сканом есть невидимый текст
+    if not page.is_wrapped:
+        page.wrap_contents()
+    for ln, r, png in taken:
+        page = S.doc[n]
+        box = [round(v + d, 2) for v, d in zip(ln["box"], (dx, dy, dx, dy))]
+        r = r + (dx, dy, dx, dy)
+        same = abs(dy) < box[3] - box[1]                        # осталась в своей ячейке: края ячейки те же
+        q = {**{k: v for k, v in ln.items() if k not in ("cut", "moved", "style")}, "box": box, "edited": True,
+             "words": [[w, round(a + dx, 2), round(b + dx, 2)] for w, a, b in ln["words"]],
+             "start": ln.get("start") if same and (ln.get("start") or 1e9) < box[0] else None,
+             "stop": ln.get("stop") if same and (ln.get("stop") or 0) > box[2] else None}
+        if "style" in ln:
+            q["style"] = {**ln["style"], "base": round(ln["style"]["base"] + dy, 2), "bg": paper_and_ink(page, fitz.Rect(box))[0]}
+        old = set(page.get_contents())
+        page.insert_image(r * page.derotation_matrix, stream=png, keep_proportion=False, overlay=True, rotate=IMAGE_ROTATE(page.rotation))
+        if layer or ln.get("edited"):                           # строка по-прежнему находится поиском
+            s = ln.get("style") or {"family": "times", "bold": False, "italic": False, "size": max(4, (box[3] - box[1]) * 1.1)}
+            write_line(S.doc[n], box[0], box[3] - .2 * (box[3] - box[1]), ln["text"], s["family"], s["bold"], s["italic"], s["size"], "#000000", unseen=True)
+        q["moved"] = {"rect": [round(v, 3) for v in r], "png": png, "parts": {x: S.doc.xref_stream(x) for x in S.doc[n].get_contents() if x not in old}}
+        new.append(q)
+    now = _gray(S.doc[n], CUT)
+    for q in new:
+        q["cut"] = now[_cut(q["box"])].copy()
+    lines += new
 
 
 # -------------------------------------------------- картинки и стирание ----

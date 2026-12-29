@@ -15,10 +15,74 @@ function paintSel() {
 function clearSel() { if (nudge) flushNudge(); st.sel = null; paintSel(); }
 function selText() { return st.sel.items.length > 1 ? `Выбрано строк: ${st.sel.items.length}. ` : ''; }
 
+/* те же строки в новом списке после правки или сдвига: по тексту рядом с прежним местом, иначе точно по месту */
+const plain = (t) => t.replace(/\s+/g, ' ').trim();
+function refind(n, wants) {
+  const list = (st.spans[n] || { list: [] }).list;
+  return wants.map(([[x, y], text]) => {
+    const near = (s) => Math.abs(s.origin[0] - x) + Math.abs(s.origin[1] - y);
+    const same = list.filter((s) => text !== undefined && plain(s.text) === plain(text) && Math.abs(s.origin[1] - y) < 4).sort((a, b) => near(a) - near(b))[0];
+    return same || list.find((s) => Math.abs(s.origin[0] - x) < 0.6 && Math.abs(s.origin[1] - y) < 0.6);
+  }).filter(Boolean);
+}
+
+/* потянули: строка едет за мышкой. Если открыта правка, она сначала сохраняется, и едет уже исправленная строка */
+function grab(e, n, pick, click) {
+  const sx = e.clientX, sy = e.clientY;
+  let drag = null, ready = null, last = null, off = false;
+  const start = async () => {
+    let items = pick();
+    if (st.editing) {
+      const { sp, inp } = st.editing, wants = items.map((s) => [s.origin, s === sp ? inp.value : s.text]);
+      if (!(await commitEdit())) return;
+      await loadSpans(n);
+      await drawn(n);
+      items = refind(n, wants);
+    }
+    if (!items.length || off) return;
+    st.sel = { n, items }; paintSel();
+    drag = startGhost(n, items);
+    follow(last);
+  };
+  const follow = (ev) => { if (drag) drag.to((ev.clientX - sx) / K(), (ev.clientY - sy) / K(), ev.altKey, ready && !gone ? ev : null); };
+  let gone = false;                            // кнопку мыши уже отпустили
+  const move = (ev) => {
+    last = ev;
+    if (!ready) {
+      if (Math.hypot(ev.clientX - sx, ev.clientY - sy) <= 4 || nudge) return;
+      document.body.classList.add('moving');
+      ready = start();
+    }
+    follow(ev);
+  };
+  const stop = () => {
+    gone = true;
+    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('keydown', esc, true);
+    document.body.classList.remove('moving'); $('#bubble').classList.remove('show');
+  };
+  const up = async () => {
+    stop();
+    if (!ready) { if (click) click(); return; }
+    await ready;
+    if (!drag || off) return;
+    if (Math.abs(drag.dx) + Math.abs(drag.dy) < 0.05) { drag.end(); return; }
+    await sendMove(drag);
+  };
+  const esc = (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); off = true; stop(); if (drag) drag.end(); } };
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('keydown', esc, true);
+}
+
+/* значок у открытой строки: за него её можно взять и сдвинуть */
+function makeGrip(n, sp) {
+  const g = document.createElement('button'); g.className = 'grip'; g.type = 'button'; g.tabIndex = -1; g.title = 'Потяните, чтобы сдвинуть строку';
+  g.innerHTML = '<svg class="ic"><use href="#i-move"/></svg>';
+  g.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); if (e.button === 0) grab(e, n, () => [sp]); });
+  return g;
+}
+
 /* нажали на строку: щелчок правит, движение двигает, Ctrl или Shift добавляет к выбору */
 function spanDown(e, n, sp) {
   if (e.button !== 0) return;
-  if (sp.scan) { clearSel(); startEdit(n, sp); return; }      // строка скана: только правка
   if (e.ctrlKey || e.shiftKey) {
     if (!st.sel || st.sel.n !== n) st.sel = { n, items: [] };
     const i = st.sel.items.indexOf(sp);
@@ -28,30 +92,7 @@ function spanDown(e, n, sp) {
     if (st.sel) setStatus(selText() + 'Потяните или нажимайте стрелки');
     return;
   }
-  const sx = e.clientX, sy = e.clientY;
-  let drag = null;
-  const move = (ev) => {
-    if (!drag && Math.hypot(ev.clientX - sx, ev.clientY - sy) > 4 && !st.editing) {
-      if (nudge) return;
-      const items = st.sel && st.sel.n === n && st.sel.items.includes(sp) ? st.sel.items : [sp];
-      st.sel = { n, items }; paintSel();
-      drag = startGhost(n, items);
-      document.body.classList.add('moving');
-    }
-    if (drag) drag.to((ev.clientX - sx) / K(), (ev.clientY - sy) / K(), ev.altKey, ev);
-  };
-  const stop = () => {
-    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('keydown', esc, true);
-    document.body.classList.remove('moving'); $('#bubble').classList.remove('show');
-  };
-  const up = async () => {
-    stop();
-    if (!drag) { clearSel(); startEdit(n, sp); return; }
-    if (Math.abs(drag.dx) + Math.abs(drag.dy) < 0.05) { drag.end(); return; }
-    await sendMove(drag);
-  };
-  const esc = (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); stop(); if (drag) drag.end(); } };
-  window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('keydown', esc, true);
+  grab(e, n, () => (st.sel && st.sel.n === n && st.sel.items.includes(sp) ? st.sel.items : [sp]), () => { clearSel(); startEdit(n, sp); });
 }
 
 /* «призрак»: настоящая картинка этих строк, которая едет за мышкой */
@@ -109,21 +150,23 @@ async function sendMove(drag) {
   const { n, items, dx, dy } = drag;
   try {
     await busy(async () => {
-      const j = await api('move_text', { page: n, dx, dy, items: items.map((s) => ({ origin: s.origin, text: s.text })) });
+      const j = await api('move_text', { page: n, dx, dy, items: items.map((s) => ({ origin: s.origin, text: s.text, line: s.scan ? s.line : undefined })) });
       await applyInfo(j.info);
       await loadSpans(n);
       toast(j.msg);
-      await reselect(n, items.map((s) => [s.origin[0] + dx, s.origin[1] + dy]));
+      await reselect(n, items.map((s) => [[s.origin[0] + dx, s.origin[1] + dy], s.text]));
     });
   } catch (e) { toast(e.message, true); }
   drag.end();
 }
 
 /* после сдвига или правки те же строки снова выбраны: можно подвинуть ещё */
-async function reselect(n, points) {
+async function drawn(n) {
   for (let i = 0; i < 20 && !(st.spans[n] && st.spans[n].key === pageKey(n) && st.pageEls[n].querySelector('.span')); i++) await new Promise((r) => setTimeout(r, 40));
-  const list = (st.spans[n] || { list: [] }).list;
-  const items = points.map(([x, y]) => list.find((s) => Math.abs(s.origin[0] - x) < 0.6 && Math.abs(s.origin[1] - y) < 0.6)).filter(Boolean);
+}
+async function reselect(n, wants) {
+  await drawn(n);
+  const items = refind(n, wants);
   st.sel = items.length ? { n, items } : null;
   paintSel();
   if (st.sel) setStatus(selText() + 'Стрелки двигают на 0,2 мм, Enter правит');
@@ -156,10 +199,10 @@ document.querySelectorAll('.pad button').forEach((b) => {
   b.addEventListener('click', async (e) => {
     const [x, y] = b.dataset.m.split(',').map(Number);
     if (st.editing) {                          // сначала принять текст, потом двигать эту же строку
-      const { n, sp } = st.editing;
+      const { n, sp, inp } = st.editing, text = inp.value;
       if (!(await commitEdit())) return;
       await loadSpans(n);
-      await reselect(n, [sp.origin]);
+      await reselect(n, [[sp.origin, text]]);
     }
     nudgeBy(x, y, e.shiftKey);
   });

@@ -272,8 +272,9 @@ async function startEdit(n, sp) {
   setProps(p);
   const inp = document.createElement('input');
   inp.className = 'editor'; inp.value = sp.text; inp.spellcheck = false;
-  st.pageEls[n].querySelector('.layer').append(inp);
-  st.editing = { n, sp, inp, orig: { ...p } };
+  const grip = makeGrip(n, sp);
+  st.pageEls[n].querySelector('.layer').append(inp, grip);
+  st.editing = { n, sp, inp, grip, orig: { ...p } };
   styleEditor();
   inp.addEventListener('keydown', (e) => {
     e.stopPropagation();
@@ -304,6 +305,7 @@ function styleEditor() {
   const top = Math.min(y0 * k - 1, oy * k - fs * 0.98);
   const bottom = Math.max(y1 * k + 1, oy * k + fs * 0.28);
   Object.assign(e.inp.style, { left: left + 'px', top: top + 'px', width: width + 'px', height: (bottom - top) + 'px', lineHeight: (bottom - top) + 'px' });
+  Object.assign(e.grip.style, { left: (left > 34 ? left - 32 : left + width + 6) + 'px', top: (top + bottom) / 2 - 13 + 'px' });
 }
 
 async function commitEdit() {
@@ -328,7 +330,7 @@ async function commitEdit() {
     e.saving = false; e.inp.readOnly = false; e.inp.focus();
     return false;
   }
-  e.inp.remove();
+  e.inp.remove(); e.grip.remove();
   if (st.editing === e) st.editing = null;
   $('#pOrig').textContent = '';
   markEditing();
@@ -337,7 +339,7 @@ async function commitEdit() {
 
 function cancelEdit() {
   const e = st.editing; if (!e) return;
-  e.inp.remove(); st.editing = null; $('#pOrig').textContent = '';
+  e.inp.remove(); e.grip.remove(); st.editing = null; $('#pOrig').textContent = '';
   markEditing();
   setStatus('Готово');
 }
